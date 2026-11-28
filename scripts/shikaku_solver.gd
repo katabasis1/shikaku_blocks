@@ -16,6 +16,9 @@ extends RefCounted
 ## (blocked), число «?» (value = ANY) — блок любой оставшейся формы, цветная клетка (tints) — накрыть её можно
 ## только блоком её площади. Python-копия — tools/model.py (solve с blocked / tints / ANY), проверка уровней
 ## «Лаборатории» — tools/make_lab.py.
+##
+## 20.2: stranded_level — числа, которым после хода не осталось ни одного места (причина тупика для подписи
+## и подсветки: Game._on_mistake). Python-копия — model.stranded.
 
 enum { SOLVED, UNSOLVABLE, UNKNOWN }
 
@@ -36,6 +39,7 @@ var _left := PackedInt32Array()
 var _cand_masks: Array = []   # на каждое число — PackedInt64Array масок кандидатов
 var _cand_keys: Array = []    # на каждое число — PackedInt32Array индексов формы блока
 var _cand_rects: Array = []   # на каждое число — Array прямоугольников
+var _cand_pos: Array[Vector2i] = []  # на каждое число — его клетка (20.2: stranded)
 var _limit: int = DEFAULT_STEP_LIMIT
 var _aborted := false
 
@@ -56,6 +60,21 @@ static func run_level(data: Dictionary, placed: Array[Rect2i], pieces: Array[Vec
 	var solver := ShikakuSolver.new()
 	solver._solve(int(data.cols), int(data.rows), data.numbers, placed, pieces, step_limit, rules_of(data))
 	return solver
+
+
+## Причина тупика (20.2): клетки непокрытых чисел, у которых при этой расстановке нет ни одного места — нет
+## свободного прямоугольника их площади из оставшихся блоков (без чужих чисел, по правилам механик). Порядок — как
+## в data.numbers. Пусто — у каждого числа место есть, а тупик глубже (не хватает места на всех сразу) или данные
+## неконсистентны. Перебора нет: только кандидаты первого шага (как MRV в _search).
+static func stranded_level(data: Dictionary, placed: Array[Rect2i], pieces: Array[Vector2i]) -> Array[Vector2i]:
+	var solver := ShikakuSolver.new()
+	var res: Array[Vector2i] = []
+	if not solver._prepare(int(data.cols), int(data.rows), data.numbers, placed, pieces, rules_of(data)):
+		return res
+	for i in solver._cand_masks.size():
+		if solver._free_count(i) == 0:
+			res.append(solver._cand_pos[i])
+	return res
 
 
 ## Правила механик уровня: {"blocked": Array[Vector2i] — препятствия и клетки закреплённых блоков,
@@ -91,8 +110,31 @@ func _solve(cols: int, rows: int, numbers: Array, placed: Array[Rect2i],
 		pieces: Array[Vector2i], step_limit: int, rules: Dictionary) -> void:
 	status = UNKNOWN
 	_limit = step_limit
-	if cols * rows > MAX_CELLS or cols <= 0 or rows <= 0:
+	if not _prepare(cols, rows, numbers, placed, pieces, rules):
 		return
+
+	var todo := PackedInt32Array()
+	for i in _cand_masks.size():
+		todo.append(i)
+	var out: Array[Rect2i] = []
+	steps = 0
+	_aborted = false
+	var ok := _search(todo, out)
+	if _aborted:
+		status = UNKNOWN
+	elif ok:
+		status = SOLVED
+		solution = out
+	else:
+		status = UNSOLVABLE
+
+
+## Занятые клетки, оставшиеся формы и кандидаты каждого непокрытого числа. false — поле больше MAX_CELLS или
+## данные неконсистентны (непокрытых чисел не столько, сколько блоков осталось).
+func _prepare(cols: int, rows: int, numbers: Array, placed: Array[Rect2i], pieces: Array[Vector2i],
+		rules: Dictionary) -> bool:
+	if cols * rows > MAX_CELLS or cols <= 0 or rows <= 0:
+		return false
 
 	_occ = 0
 	for r in placed:
@@ -120,6 +162,7 @@ func _solve(cols: int, rows: int, numbers: Array, placed: Array[Rect2i],
 	_cand_masks.clear()
 	_cand_keys.clear()
 	_cand_rects.clear()
+	_cand_pos.clear()
 	for n in numbers:
 		var p: Vector2i = n.pos
 		if ((_occ >> (p.y * cols + p.x)) & 1) == 1:
@@ -144,26 +187,22 @@ func _solve(cols: int, rows: int, numbers: Array, placed: Array[Rect2i],
 		_cand_masks.append(masks)
 		_cand_keys.append(keys)
 		_cand_rects.append(rects)
+		_cand_pos.append(p)
 
 	# Каждый поставленный блок накрыл ровно одно число, поэтому непокрытых чисел
 	# должно быть столько же, сколько блоков осталось. Иначе данные неконсистентны.
-	if _cand_masks.size() != pieces.size():
-		return
+	return _cand_masks.size() == pieces.size()
 
-	var todo := PackedInt32Array()
-	for i in _cand_masks.size():
-		todo.append(i)
-	var out: Array[Rect2i] = []
-	steps = 0
-	_aborted = false
-	var ok := _search(todo, out)
-	if _aborted:
-		status = UNKNOWN
-	elif ok:
-		status = SOLVED
-		solution = out
-	else:
-		status = UNSOLVABLE
+
+## Сколько мест у числа i сейчас: кандидаты на свободных клетках, чья форма ещё есть.
+func _free_count(i: int) -> int:
+	var masks: PackedInt64Array = _cand_masks[i]
+	var keys: PackedInt32Array = _cand_keys[i]
+	var count := 0
+	for c in masks.size():
+		if (masks[c] & _occ) == 0 and _left[keys[c]] > 0:
+			count += 1
+	return count
 
 
 ## Размеры (ширина, высота) прямоугольников числа v: делители v; у «?» (ANY) — обе ориентации каждой
@@ -219,13 +258,7 @@ func _search(todo: PackedInt32Array, out: Array[Rect2i]) -> bool:
 	var best_t := -1
 	var best_count := 0
 	for t in todo.size():
-		var i := todo[t]
-		var masks: PackedInt64Array = _cand_masks[i]
-		var keys: PackedInt32Array = _cand_keys[i]
-		var count := 0
-		for c in masks.size():
-			if (masks[c] & _occ) == 0 and _left[keys[c]] > 0:
-				count += 1
+		var count := _free_count(todo[t])
 		if count == 0:
 			return false
 		if best_t < 0 or count < best_count:

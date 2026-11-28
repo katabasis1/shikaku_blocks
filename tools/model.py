@@ -192,6 +192,34 @@ def solve(cols, rows, numbers, placed, pieces, step_limit=4000, blocked=(), tint
     if st['aborted']: return UNKNOWN, [], st['steps']
     return (SOLVED if ok else UNSOLVABLE), (out if ok else []), st['steps']
 
+def stranded(cols, rows, numbers, placed, pieces, blocked=(), tints=None):
+    """Причина тупика (20.2, как ShikakuSolver.stranded_level): клетки непокрытых чисел, у которых нет ни одного
+    места — свободного прямоугольника их площади из оставшихся блоков (без чужих чисел, по правилам механик).
+    Порядок — как в numbers. [] — место есть у каждого (тупик глубже) или данные неконсистентны."""
+    if cols*rows > 62: return []
+    occ = 0
+    for r in placed: occ |= rect_mask(cols, r)
+    for (x, y) in blocked: occ |= 1 << (y*cols+x)
+    allnum = {p for p, v in numbers}
+    left = Counter(key(d) for d in pieces)
+    kidx = {}
+    for d in pieces: kidx.setdefault(key(d), len(kidx))
+    nums = [(p, v) for p, v in numbers if not (occ >> (p[1]*cols+p[0])) & 1]
+    if len(nums) != len(pieces): return []
+    out = []
+    for p, v in nums:
+        free = 0
+        for (w, h) in shapes_for(v, kidx):
+            if w > cols or h > rows or left[key((w, h))] <= 0: continue
+            for y0 in range(max(0, p[1]-h+1), min(p[1], rows-h)+1):
+                for x0 in range(max(0, p[0]-w+1), min(p[0], cols-w)+1):
+                    if any((xx, yy) in allnum and (xx, yy) != p for yy in range(y0, y0+h) for xx in range(x0, x0+w)):
+                        continue
+                    if not tint_ok(x0, y0, w, h, tints): continue
+                    if rect_mask(cols, (x0, y0, w, h)) & occ == 0: free += 1
+        if free == 0: out.append(p)
+    return out
+
 # ---------------- эталонный перебор для сверки ----------------
 def brute_solvable(cols, rows, numbers, placed, pieces):
     occ = set()

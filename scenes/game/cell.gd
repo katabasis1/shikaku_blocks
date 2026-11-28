@@ -6,6 +6,7 @@ extends Control
 ## 14.2: ореол магнита пульсирует (униформа pulse, JuiceConfig.pulse_freq; при «Меньше движения» — нет),
 ## на «щелчок» допустимого места гнездо подпрыгивает (hop).
 ## 14.6b: на появлении уровня число выпрыгивает снизу после своей ячейки (appear).
+## 20.2: после ошибки числу не осталось места — гнездо горит ореолом магнита и качается «нет» (alarm).
 
 ## Режимы выделения числа во время перетаскивания блока (Board.emphasize_area).
 const EMPHASIS_NONE := 0
@@ -26,6 +27,8 @@ const MAGNET_TIME := 0.12
 const DIGIT_OUTLINE := 7
 ## Подскок гнезда-магнита на «щелчок» места (hop), логические px экрана — выше MAGNET_LIFT на столько.
 const HOP_LIFT := 6.0
+## «Нет места» (20.2, alarm): ореол гаснет за столько секунд в конце.
+const ALARM_FADE := 0.3
 
 @onready var badge: Control = $Badge
 @onready var nest: ColorRect = $Badge/Nest
@@ -48,6 +51,10 @@ var _pulse: float = 0.0
 var _appear_tween: Tween
 var _home := Vector2.ZERO
 var _rise: float = 0.0
+## «Нет места» (20.2): горит ли, твин ореола (и его угасания в stop_alarm), твин качания.
+var _alarmed := false
+var _alarm_tween: Tween
+var _shake_tween: Tween
 
 
 func _ready() -> void:
@@ -83,6 +90,8 @@ func set_px(px: float) -> void:
 
 
 func set_emphasis(mode: int) -> void:
+	if mode != EMPHASIS_NONE:
+		_halt_alarm()  # игрок взял блок — «нет места» уступает магниту (ореол и пульс доведёт твин ниже)
 	if mode == _emphasis:
 		return
 	_emphasis = mode
@@ -121,6 +130,92 @@ func hop(extra: float, time: float) -> void:
 	_hop_tween.chain().tween_property(badge, "scale", Vector2.ONE * MAGNET_SCALE, time * 0.65) \
 			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_hop_tween.tween_property(badge, "position:y", base_y, time * 0.65).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+## Причина тупика (20.2, Board.alarm_numbers): числу не осталось места. Гнездо горит ореолом и кольцом магнита
+## (без подъёма и ×1,08) JuiceConfig.dead_number_time, с, ореол пульсирует чаще магнита (dead_number_pulse, Гц) и
+## гаснет за ALARM_FADE в конце; гнездо качается «нет» — dead_number_shakes полукачаний на ±dead_number_shake px
+## экрана за dead_number_shake_time, с, затухая. «Меньше движения» — ореол без пульса и качания. Магнит
+## (set_emphasis MATCH / DIM) снимает его сразу: игрок уже взял блок, — пока магнит включён, не загорается.
+## Обычные твины (не Juice): hit-stop их не держит, как и темноту поля (Board.dim_flash).
+func alarm() -> void:
+	if _emphasis != EMPHASIS_NONE:
+		return
+	var c := Juice.shared_config()
+	_halt_alarm()
+	_alarmed = true
+	var still := GameState.reduce_motion
+	var time := maxf(c.dead_number_time, MAGNET_TIME + ALARM_FADE)
+	_alarm_tween = create_tween()
+	_alarm_tween.tween_method(_set_ring, _ring, 1.0, MAGNET_TIME).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_alarm_tween.tween_interval(time - MAGNET_TIME - ALARM_FADE)
+	_alarm_tween.tween_method(_set_ring, 1.0, 0.0, ALARM_FADE).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_alarm_tween.tween_callback(_alarm_done)
+	_pulse_t = 0.0
+	_pulse_freq = 0.0 if still else c.dead_number_pulse
+	set_process(_pulse_freq > 0.0)
+	if still or c.dead_number_shake <= 0.0 or c.dead_number_shake_time <= 0.0:
+		return
+	_shake_tween = create_tween()
+	_shake_tween.tween_method(_set_shake.bind(c.dead_number_shake, c.dead_number_shakes), 0.0, 1.0,
+			c.dead_number_shake_time)
+
+
+## Горит «нет места» (20.2; selftest).
+func is_alarmed() -> bool:
+	return _alarmed
+
+
+## Снять «нет места» сейчас (Board.stop_alarms — на поле встал блок): ореол и пульс гаснут за MAGNET_TIME.
+func stop_alarm() -> void:
+	if not _alarmed:
+		return
+	_halt_alarm()
+	_pulse_freq = 0.0
+	set_process(false)
+	_alarm_tween = create_tween().set_parallel()
+	_alarm_tween.tween_method(_set_ring, _ring, 0.0, MAGNET_TIME)
+	_alarm_tween.tween_method(_set_pulse, _pulse, 0.0, MAGNET_TIME)
+
+
+## Поправка на темноту поля (20.2, Board._set_dim): горящее «нет места» гнездо делится на её цвет — остаётся ярким,
+## пока ячейки и блоки темнеют. Color.WHITE — без поправки. Прозрачность (появление, appear) не трогает.
+func set_dim_lift(c: Color) -> void:
+	modulate = Color(c.r, c.g, c.b, modulate.a)
+
+
+## Сдвиг качания «нет» сейчас, px экрана (20.2; selftest).
+func shake_offset() -> float:
+	return badge.position.x / _px
+
+
+## Сила ореола и кольца сейчас, 0…1 (selftest).
+func ring() -> float:
+	return _ring
+
+
+## Конец «нет места» по времени: ореол уже погас.
+func _alarm_done() -> void:
+	_halt_alarm()
+	_pulse_freq = 0.0
+	set_process(false)
+	_set_pulse(0.0)
+
+
+## Твины «нет места» — стоп, гнездо на месте, поправки на темноту нет. Ореол и пульс — как есть.
+func _halt_alarm() -> void:
+	_alarmed = false
+	if _alarm_tween and _alarm_tween.is_valid():
+		_alarm_tween.kill()
+	if _shake_tween and _shake_tween.is_valid():
+		_shake_tween.kill()
+	badge.position.x = 0.0
+	set_dim_lift(Color.WHITE)
+
+
+## Качание «нет» (20.2): t 0…1, halves полукачаний на ±amp px экрана, к концу затухает до нуля.
+func _set_shake(t: float, amp: float, halves: int) -> void:
+	badge.position.x = amp * _px * sin(PI * float(halves) * t) * (1.0 - t)
 
 
 ## Гнездо подпрыгивает сейчас (selftest).

@@ -7840,7 +7840,8 @@ func _test_toast(game: Game) -> void:
 	# = TOAST_TEXTS в tools/layout_model.py (20.1a: подписи про отмену убраны вместе с ней; 20.1d: урок сердец)
 	var msgs: Array[String] = ["Подсказка откроется после просмотра рекламы", "Так остальные блоки не поместятся",
 			"У тебя одно сердце: ошибка сожжёт его", "У тебя %d сердца: ошибка сжигает одно",
-			"У тебя %d сердец: ошибка сжигает одно"]
+			"У тебя %d сердец: ошибка сжигает одно", "Так этому числу не останется места",
+			"Так этим числам не останется места"]
 	var line_h := font.get_height(fs)
 	var pad := t.get_theme_stylebox(&"panel").get_minimum_size()
 	var loc := TranslationServer.get_locale()

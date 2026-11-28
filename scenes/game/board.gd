@@ -184,8 +184,48 @@ func _set_dim(v: float) -> void:
 	var k := 1.0 - v
 	# Слои поля, а не само поле: board.modulate держит притушенное поле обучения (TutorialCoach) — цвета
 	# перемножаются, вспышка тупика его не сбрасывает.
+	var tint := Color(k, k, minf(1.0, k + 0.35 * v))
 	for layer in [frame, cells_root, blocks_root]:
-		(layer as CanvasItem).modulate = Color(k, k, minf(1.0, k + 0.35 * v))
+		(layer as CanvasItem).modulate = tint
+	_lift_alarms()
+
+
+## Гнёзда «нет места» (20.2) — поверх темноты поля: их modulate делится на цвет слоя ячеек.
+func _lift_alarms() -> void:
+	var tint := cells_root.modulate
+	var lift := Color(1.0 / maxf(tint.r, 0.01), 1.0 / maxf(tint.g, 0.01), 1.0 / maxf(tint.b, 0.01))
+	for cell in _cells:
+		if cell != null and cell.is_alarmed():
+			cell.set_dim_lift(lift)
+
+
+## Причина тупика (20.2, Game._play_dead_end): гнёзда чисел cells (Vector2i — клетки), которым после ошибки не
+## осталось места, горят и качаются «нет» (Cell.alarm); темнота поля (dim_flash) их не темнит. Клетка без гнезда — мимо.
+func alarm_numbers(cells: Array) -> void:
+	for c: Vector2i in cells:
+		if c.x < 0 or c.y < 0 or c.x >= cols or c.y >= rows:
+			continue
+		var cell := _cells[c.y * cols + c.x]
+		if cell != null:
+			cell.alarm()
+	_lift_alarms()
+
+
+## Гнёзда, которые сейчас горят «нет места» (20.2), — клетки (selftest).
+func alarmed_numbers() -> Array[Vector2i]:
+	var res: Array[Vector2i] = []
+	for i in _cells.size():
+		if _cells[i] != null and _cells[i].is_alarmed():
+			@warning_ignore("integer_division")
+			res.append(Vector2i(i % cols, i / cols))
+	return res
+
+
+## Снять «нет места» со всех гнёзд (20.2): на поле встал блок — причина прошлой ошибки уже не та.
+func stop_alarms() -> void:
+	for cell in _cells:
+		if cell != null:
+			cell.stop_alarm()
 
 
 ## Ячейки вырастают волной по диагонали (14.6b: шаг JuiceConfig.intro_cell_step) — униформа appear шейдера
@@ -447,6 +487,7 @@ func snap_preview(r: Rect2i, hop: float, time: float) -> void:
 ## летит искра (HintSpark); пока летит — поверх лотка и панелей (z_index FLOAT_Z). Отмена посреди полёта гасит
 ## твин (Tray.return_block → new_move_tween), смена уровня удаляет блок (setup).
 func place_block(block: Block, r: Rect2i, float_time := 0.0) -> void:
+	stop_alarms()
 	reparent_keep_global(block, blocks_root)
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
