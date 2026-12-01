@@ -66,6 +66,9 @@ STRINGS = {
         "Blok tam olarak bir sayıyı kaplamalı"),
     "Здесь нужен блок из %d клеток": ("This spot needs a block of %d cells", "Buraya %d hücrelik bir blok gerekir"),
     "Так остальные блоки не поместятся": ("Then the other blocks won't fit", "O zaman diğer bloklar sığmaz"),
+    # Причина тупика (20.2, Game.mistake_text): одно или несколько чисел без места
+    "Этому числу больше негде встать": ("This number has nowhere left to go", "Bu sayının artık gidecek yeri yok"),
+    "Этим числам больше негде встать": ("These numbers have nowhere left to go", "Bu sayıların artık gidecek yeri yok"),
     # механики 19.3 («Лаборатория»): правило над полем и причины, почему блок не встаёт
     "Эта клетка занята с самого начала": ("This cell is taken from the start", "Bu hücre baştan beri dolu"),
     "Цветную клетку накрывает только блок того же цвета": ("A colored cell takes only a block of the same color",

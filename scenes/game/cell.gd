@@ -6,6 +6,7 @@ extends Control
 ## 14.2: ореол магнита пульсирует (униформа pulse, JuiceConfig.pulse_freq; при «Меньше движения» — нет),
 ## на «щелчок» допустимого места гнездо подпрыгивает (hop).
 ## 14.6b: на появлении уровня число выпрыгивает снизу после своей ячейки (appear).
+## 20.2: причина тупика — числу больше негде встать (alarm): красная трубка вокруг сжатого гнезда, П14.
 
 ## Режимы выделения числа во время перетаскивания блока (Board.emphasize_area).
 const EMPHASIS_NONE := 0
@@ -26,6 +27,8 @@ const MAGNET_TIME := 0.12
 const DIGIT_OUTLINE := 7
 ## Подскок гнезда-магнита на «щелчок» места (hop), логические px экрана — выше MAGNET_LIFT на столько.
 const HOP_LIFT := 6.0
+## Причина тупика (20.2): после подскока (alarm_pop) гнездо пружинит обратно за столько секунд.
+const ALARM_SETTLE := 0.22
 
 @onready var badge: Control = $Badge
 @onready var nest: ColorRect = $Badge/Nest
@@ -48,6 +51,14 @@ var _pulse: float = 0.0
 var _appear_tween: Tween
 var _home := Vector2.ZERO
 var _rise: float = 0.0
+## Причина тупика (20.2): сила подсветки 0…1 (униформа alarm), твины подсветки и подскока, пульс свечения —
+## время, частота (0 — не пульсирует), значение 0…1 (униформа alarm_pulse).
+var _alarm: float = 0.0
+var _alarm_tween: Tween
+var _alarm_pop_tween: Tween
+var _alarm_t: float = 0.0
+var _alarm_freq: float = 0.0
+var _alarm_pulse: float = 0.0
 
 
 func _ready() -> void:
@@ -93,7 +104,7 @@ func set_emphasis(mode: int) -> void:
 	var on := mode == EMPHASIS_MATCH
 	_pulse_t = 0.0
 	_pulse_freq = Juice.shared_config().pulse_freq if on and not GameState.reduce_motion else 0.0
-	set_process(_pulse_freq > 0.0)
+	_update_process()
 	_emphasis_tween = create_tween().set_parallel()
 	_emphasis_tween.tween_property(badge, "scale", Vector2.ONE * (MAGNET_SCALE if on else 1.0), MAGNET_TIME) \
 			.set_trans(Tween.TRANS_BACK if on else Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -134,8 +145,17 @@ func pulse() -> float:
 
 
 func _process(delta: float) -> void:
-	_pulse_t += delta
-	_set_pulse(0.5 - 0.5 * cos(TAU * _pulse_freq * _pulse_t))
+	if _pulse_freq > 0.0:
+		_pulse_t += delta
+		_set_pulse(0.5 - 0.5 * cos(TAU * _pulse_freq * _pulse_t))
+	if _alarm_freq > 0.0:
+		_alarm_t += delta
+		_set_alarm_pulse(0.5 - 0.5 * cos(TAU * _alarm_freq * _alarm_t))
+
+
+## _process нужен, пока пульсирует ореол магнита или свечение причины тупика.
+func _update_process() -> void:
+	set_process(_pulse_freq > 0.0 or _alarm_freq > 0.0)
 
 
 func _set_pulse(v: float) -> void:
@@ -150,6 +170,93 @@ func _set_ring(v: float) -> void:
 	var mat := nest.material as ShaderMaterial
 	if mat:
 		mat.set_shader_parameter("ring", v)
+
+
+## Причина тупика (20.2, Board.alarm_numbers — в миг трещины неверного блока): этому числу больше негде встать.
+## Гнездо сжимается, вокруг — красная трубка цвета «сюда нельзя» (Palette.GHOST_BAD) с белой кромкой и розовым
+## свечением (режим alarm шейдера гнезда, референс П14). Проявляется за alarm_in, гнездо подпрыгивает до
+## ×(1 + alarm_pop) и пружинит обратно; держится alarm_hold и гаснет за alarm_out; свечение пульсирует
+## (alarm_pulse_freq). «Меньше движения» — без подскока и пульса. Обычные твины (не Juice): hit-stop объяснение не
+## держит. Повторный вызов — заново; снимает сразу clear_alarm.
+func alarm() -> void:
+	var c := Juice.shared_config()
+	_kill_alarm()
+	var mat := nest.material as ShaderMaterial
+	if mat:
+		mat.set_shader_parameter("alarm_color", Palette.GHOST_BAD)
+	var reduced := GameState.reduce_motion
+	_alarm_t = 0.0
+	_alarm_freq = 0.0 if reduced else c.alarm_pulse_freq
+	_set_alarm_pulse(0.0)
+	_update_process()
+	_alarm_tween = create_tween()
+	_alarm_tween.tween_method(_set_alarm, _alarm, 1.0, maxf(c.alarm_in, 0.01)) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	if c.alarm_hold > 0.0:
+		_alarm_tween.tween_interval(c.alarm_hold)
+	_alarm_tween.tween_method(_set_alarm, 1.0, 0.0, maxf(c.alarm_out, 0.01)) \
+			.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_alarm_tween.tween_callback(_stop_alarm_pulse)
+	if reduced or c.alarm_pop <= 0.0:
+		return
+	_alarm_pop_tween = create_tween()
+	_alarm_pop_tween.tween_property(badge, "scale", Vector2.ONE * (1.0 + c.alarm_pop), maxf(c.alarm_in, 0.01)) \
+			.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_alarm_pop_tween.tween_property(badge, "scale", Vector2.ONE, ALARM_SETTLE) \
+			.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Снять подсветку причины тупика сразу (Board.clear_alarm: игрок взял блок, подсказка, новый уровень).
+func clear_alarm() -> void:
+	var popping := _alarm_pop_tween != null and _alarm_pop_tween.is_running()
+	_kill_alarm()
+	if popping:
+		badge.scale = Vector2.ONE
+	_set_alarm(0.0)
+	_stop_alarm_pulse()
+
+
+## Сила подсветки причины тупика сейчас, 0…1 (selftest).
+func alarm_level() -> float:
+	return _alarm
+
+
+## Подсветка причины тупика идёт (проявляется, держится или гаснет; selftest).
+func is_alarmed() -> bool:
+	return _alarm > 0.0 or (_alarm_tween != null and _alarm_tween.is_running())
+
+
+## Пульс свечения причины тупика сейчас, 0…1 (selftest).
+func alarm_pulse() -> float:
+	return _alarm_pulse
+
+
+func _kill_alarm() -> void:
+	for t: Tween in [_alarm_tween, _alarm_pop_tween]:
+		if t and t.is_valid():
+			t.kill()
+	_alarm_tween = null
+	_alarm_pop_tween = null
+
+
+func _stop_alarm_pulse() -> void:
+	_alarm_freq = 0.0
+	_set_alarm_pulse(0.0)
+	_update_process()
+
+
+func _set_alarm(v: float) -> void:
+	_alarm = v
+	var mat := nest.material as ShaderMaterial
+	if mat:
+		mat.set_shader_parameter("alarm", v)
+
+
+func _set_alarm_pulse(v: float) -> void:
+	_alarm_pulse = v
+	var mat := nest.material as ShaderMaterial
+	if mat:
+		mat.set_shader_parameter("alarm_pulse", v)
 
 
 ## Появление уровня (14.6b, PLAN 4.4: «числа выпрыгивают по очереди»; числа — группа «Появление и переходы»

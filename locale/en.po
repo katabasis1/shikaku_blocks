@@ -84,6 +84,12 @@ msgstr "This spot needs a block of %d cells"
 msgid "Так остальные блоки не поместятся"
 msgstr "Then the other blocks won't fit"
 
+msgid "Этому числу больше негде встать"
+msgstr "This number has nowhere left to go"
+
+msgid "Этим числам больше негде встать"
+msgstr "These numbers have nowhere left to go"
+
 msgid "Эта клетка занята с самого начала"
 msgstr "This cell is taken from the start"
 

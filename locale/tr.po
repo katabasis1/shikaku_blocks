@@ -84,6 +84,12 @@ msgstr "Buraya %d hücrelik bir blok gerekir"
 msgid "Так остальные блоки не поместятся"
 msgstr "O zaman diğer bloklar sığmaz"
 
+msgid "Этому числу больше негде встать"
+msgstr "Bu sayının artık gidecek yeri yok"
+
+msgid "Этим числам больше негде встать"
+msgstr "Bu sayıların artık gidecek yeri yok"
+
 msgid "Эта клетка занята с самого начала"
 msgstr "Bu hücre baştan beri dolu"
 

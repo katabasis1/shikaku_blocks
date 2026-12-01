@@ -53,6 +53,8 @@ var _blocks: Dictionary = {}
 ## в _blocks не входят — их не снять и не отменить; клетки — в _occupant).
 var _tints: Dictionary = {}
 var _pinned: Array[Block] = []
+## Причина тупика (20.2): клетки чисел, подсвеченных сейчас (alarm_numbers).
+var _alarmed: Array[Vector2i] = []
 ## Локальных px поля в логическом px экрана (1 / масштаб поля).
 var _px: float = 1.0
 ## Место, на котором стоит призрак (show_preview), — для пересчёта полей узла Ghost при смене масштаба.
@@ -74,6 +76,7 @@ func setup(data: Dictionary) -> void:
 	_cells.clear()
 	_blocks.clear()
 	_pinned.clear()
+	_alarmed.clear()  # гнёзда уже удалены
 	clear_preview()
 
 	cols = data.cols
@@ -267,8 +270,10 @@ func global_to_cell_f(global_point: Vector2) -> Vector2:
 	return local / CELL
 
 
-## Подсветка чисел той же площади, что и перетаскиваемый блок; остальные приглушаются.
+## Подсветка чисел той же площади, что и перетаскиваемый блок; остальные приглушаются. Подсветка причины тупика
+## гаснет (20.2: игрок взял следующий блок).
 func emphasize_area(area: int) -> void:
+	clear_alarm()
 	for i in _cells.size():
 		var v := _values[i]
 		if v == 0 or _cells[i] == null:
@@ -285,6 +290,41 @@ func clear_emphasis() -> void:
 	for cell in _cells:
 		if cell != null:
 			cell.set_emphasis(Cell.EMPHASIS_NONE)
+
+
+## Причина тупика (20.2, Game._play_dead_end — в миг трещины неверного блока): подсветить числа, которым больше негде
+## встать (клетки ShikakuSolver.dead; Cell.alarm). Прежняя подсветка гаснет; клетка вне поля, без числа или под
+## блоком пропускается. Гаснет сама (JuiceConfig alarm_*) или сразу — игрок взял блок (emphasize_area), блок лёг
+## (place_block), новый уровень (setup).
+func alarm_numbers(cells: Array[Vector2i]) -> void:
+	clear_alarm()
+	for p in cells:
+		if p.x < 0 or p.y < 0 or p.x >= cols or p.y >= rows:
+			continue
+		var i := p.y * cols + p.x
+		if _cells[i] == null or _occupant[i] != null:
+			continue
+		_cells[i].alarm()
+		_alarmed.append(p)
+
+
+## Снять подсветку причины тупика сразу.
+func clear_alarm() -> void:
+	for p in _alarmed:
+		var cell := _cells[p.y * cols + p.x]  # _alarmed чистит setup до смены поля
+		if cell != null:
+			cell.clear_alarm()
+	_alarmed.clear()
+
+
+## Числа, подсвеченные как причина тупика сейчас (и ещё не погасшие сами; selftest).
+func alarmed_cells() -> Array[Vector2i]:
+	var res: Array[Vector2i] = []
+	for p in _alarmed:
+		var cell := _cells[p.y * cols + p.x]
+		if cell != null and cell.is_alarmed():
+			res.append(p)
+	return res
 
 
 func cell_center_global(r: Rect2i) -> Vector2:
@@ -447,6 +487,7 @@ func snap_preview(r: Rect2i, hop: float, time: float) -> void:
 ## летит искра (HintSpark); пока летит — поверх лотка и панелей (z_index FLOAT_Z). Отмена посреди полёта гасит
 ## твин (Tray.return_block → new_move_tween), смена уровня удаляет блок (setup).
 func place_block(block: Block, r: Rect2i, float_time := 0.0) -> void:
+	clear_alarm()  # 20.2: поле изменилось — прежняя причина тупика больше не о нём
 	reparent_keep_global(block, blocks_root)
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):

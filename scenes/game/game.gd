@@ -420,8 +420,9 @@ func _can_breathe() -> bool:
 ## (20.1a, _on_mistake): ход не засчитан, сердце сгорает.
 func _on_dropped(b: Block, i: int, r: Rect2i) -> void:
 	Analytics.run_move()  # первый свой ход попытки — first_move (16.1); подсказка сюда не идёт
-	if leads_to_dead_end(r, b.cells):
-		_on_mistake(b, i, r)
+	var after := solve_after(r, b.cells)
+	if after.status == ShikakuSolver.UNSOLVABLE:
+		_on_mistake(b, i, r, after.dead)  # 20.2: числа без места — причина тупика
 		return
 	commit_place(b, i, r)
 	coach.on_own_move(r)
@@ -563,13 +564,15 @@ func has_mistake() -> bool:
 ## серии обнуляются. Блок ложится (удар, «нота»), через MISTAKE_WARN с предупреждение — тряска и красный, затем
 ## трещина, звук ошибки и темнота поля (_play_dead_end), через MISTAKE_RETURN — сам обратно в гнездо
 ## (_return_mistake). Сердце на полосе (HeartsBar, 20.1c) гаснет само: трещина в миг трещины блока, затем «пуф».
-## Подпись объясняет причину. Последнее сердце — поле стоит (_on_hearts_out) после возврата блока.
-func _on_mistake(b: Block, i: int, r: Rect2i) -> void:
+## Подпись объясняет причину (20.2, mistake_text): dead — числа, которым после хода больше негде встать
+## (ShikakuSolver.dead), в миг трещины они подсвечиваются (Board.alarm_numbers); пусто — тупик глубже, общая подпись.
+## Последнее сердце — поле стоит (_on_hearts_out) после возврата блока.
+func _on_mistake(b: Block, i: int, r: Rect2i, dead: Array[Vector2i] = []) -> void:
 	coach.on_mistake()  # и урок сердец пройден (20.1d)
 	flush_mistake()
 	tray.clear_slot(i)
 	board.place_block(b, r)
-	_mistake = {"block": b, "slot": i, "rect": r}
+	_mistake = {"block": b, "slot": i, "rect": r, "dead": dead.duplicate()}
 	hearts.lose()
 	# Метрика (20.1e): ошибка — dead_end; на уровне с сердцами — heart_lost, последнее — hearts_out (сразу, в кадре
 	# хода: окно откроется позже, когда блок вернётся, а игрок может уйти раньше).
@@ -586,13 +589,24 @@ func _on_mistake(b: Block, i: int, r: Rect2i) -> void:
 	t.tween_callback(_play_dead_end.bind(b, session))
 	t.tween_interval(maxf(MISTAKE_RETURN - MISTAKE_WARN, 0.0))
 	t.tween_callback(_return_mistake.bind(b, session))
-	toast.show_text(tr("Так остальные блоки не поместятся"), 2.5)
+	toast.show_text(mistake_text(dead.size()), 2.5)
 	update_hud()
 
 
+## Подпись ошибки (20.2): одно число без места — «Этому числу больше негде встать», несколько — «Этим числам…»,
+## ни одного (тупик глубже: каждое число куда-то встаёт, но не все вместе) — общая.
+func mistake_text(dead_count: int) -> String:
+	if dead_count == 1:
+		return tr("Этому числу больше негде встать")
+	if dead_count > 1:
+		return tr("Этим числам больше негде встать")
+	return tr("Так остальные блоки не поместятся")
+
+
 ## Тупик (14.6g), в миг предупреждения неверного блока (MISTAKE_WARN после хода — он уже лёг): звук ошибки, поле
-## на миг темнеет, блок трескается (сердце трескается само — HeartsBar; полоса больше не вздрагивает, 20.1c). Блок
-## уже вернулся (нажатие на лоток, подсказка) или уровень сменился — ничего.
+## на миг темнеет, блок трескается (сердце трескается само — HeartsBar; полоса больше не вздрагивает, 20.1c), числа
+## без места подсвечиваются (20.2, Board.alarm_numbers). Блок уже вернулся (нажатие на лоток, подсказка) или уровень
+## сменился — ничего.
 func _play_dead_end(placed: Block, at_session: int) -> void:
 	if at_session != session or _mistake.get("block") != placed or not is_instance_valid(placed) \
 			or placed.get_parent() != board.blocks_root:
@@ -600,6 +614,9 @@ func _play_dead_end(placed: Block, at_session: int) -> void:
 	Audio.play(Audio.ERROR, 0.0, 1.0)
 	board.dim_flash()
 	placed.crack()
+	var dead: Array[Vector2i] = []
+	dead.assign(_mistake.get("dead", []))
+	board.alarm_numbers(dead)
 
 
 ## Таймер ошибки: блок placed всё ещё на поле — вернуть его в гнездо.
@@ -739,6 +756,11 @@ func remaining_pieces() -> Array[Vector2i]:
 
 ## Ход «блок dims на место r» оставляет поле нерешаемым.
 func leads_to_dead_end(r: Rect2i, dims: Vector2i) -> bool:
+	return solve_after(r, dims).status == ShikakuSolver.UNSOLVABLE
+
+
+## Решатель после хода «блок dims на место r» (ход не делается): status и причина тупика dead (20.2).
+func solve_after(r: Rect2i, dims: Vector2i) -> ShikakuSolver:
 	var placed := placed_rects()
 	placed.append(r)
 	var pieces := remaining_pieces()
@@ -747,7 +769,7 @@ func leads_to_dead_end(r: Rect2i, dims: Vector2i) -> bool:
 		if ShikakuSolver.shape_key(pieces[k]) == key:
 			pieces.remove_at(k)
 			break
-	return solve(placed, pieces).status == ShikakuSolver.UNSOLVABLE
+	return solve(placed, pieces)
 
 
 # --- Победа и навигация ---------------------------------------------------------

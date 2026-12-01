@@ -4197,6 +4197,7 @@ func _test_juice_dead_hint(game: Game) -> void:
 	for rm in [false, true]:
 		GameState.set_reduce_motion(rm)
 		await _dead_end_run(game, rm)
+		await _dead_number_run(game, rm)
 		await _hint_run(game, rm)
 		await _hint_sliding_run(game, rm)
 	GameState.set_reduce_motion(false)
@@ -4322,6 +4323,136 @@ func _dead_end_run(game: Game, rm: bool) -> void:
 			and board.check_rect(r) and game.moves.size() == moves0,
 			"%s: после возврата трещина %.2f, блок не в гнезде %d или место занято" % [tag, b.cracked(), slot])
 	await get_tree().create_timer(Block.cfg().return_time + 0.15).timeout
+
+
+## Причина тупика (20.2) по шагам: свой тупиковый ход, после которого числу негде встать (ShikakuSolver.dead), —
+## подпись «Этому числу…» / «Этим числам…» в кадр хода; через DEAD_AT, в миг трещины блока, подсвечиваются ровно эти
+## числа (Cell.alarm: униформа alarm до 1, Palette.GHOST_BAD), гнездо подпрыгивает и свечение пульсирует (rm — «Меньше
+## движения»: без подскока и пульса); подсветка переживает возврат блока, держится alarm_hold и гаснет к
+## DEAD_AT + alarm_in + alarm_hold + alarm_out. Снимают её сразу: взятый блок (Board.emphasize_area), лёгший блок
+## (place_block), новый уровень. Тупик без числа без места — общая подпись и без подсветки.
+func _dead_number_run(game: Game, rm: bool) -> void:
+	var cfg := Block.cfg()
+	var tag := "причина тупика%s" % (", «Меньше движения»" if rm else "")
+	var board := game.board
+	_check(game.mistake_text(0) == tr("Так остальные блоки не поместятся")
+			and game.mistake_text(1) == tr("Этому числу больше негде встать")
+			and game.mistake_text(3) == tr("Этим числам больше негде встать"),
+			"%s: подписи mistake_text: «%s» / «%s» / «%s»" % [tag, game.mistake_text(0), game.mistake_text(1),
+			game.mistake_text(3)])
+	var mv: Array = []
+	var deep: Array = []  # тупик, в котором каждое число ещё куда-то встаёт
+	for lvl in DEAD_LEVELS:
+		game.start_level(lvl)
+		await _frames(1)
+		var found := _find_dead_number_move(game)
+		if deep.is_empty() and not found[1].is_empty():
+			deep = [lvl] + found[1]
+		if not found[0].is_empty():
+			mv = found[0]
+			break
+	if not _check(not mv.is_empty(), "%s: на уровнях %s нет хода, после которого числу негде встать" % [tag,
+			str(DEAD_LEVELS)]):
+		return
+	await get_tree().create_timer(_intro_end() + 0.1).timeout
+	var slot: int = mv[0]
+	var r: Rect2i = mv[1]
+	var want: Array[Vector2i] = []
+	want.assign(mv[2])
+	_check(board.alarmed_cells().is_empty(), "%s: подсветка до хода: %s" % [tag, str(board.alarmed_cells())])
+	_drop(game, slot, r)
+	if not _check(game.has_mistake(), "%s: ход %s не стал ошибкой" % [tag, str(r)]):
+		return
+	var caption := game.mistake_text(want.size())
+	_check(game.toast.is_shown() and game.toast.shown_text().replace("\n", " ") == caption,
+			"%s: подпись «%s» (ждали «%s»)" % [tag, game.toast.shown_text().replace("\n", " "), caption])
+	var cells: Array[Cell] = []
+	for c in want:
+		cells.append(board._cells[c.y * board.cols + c.x])
+	var t0 := Time.get_ticks_msec()
+	var on_at := -1.0
+	var full_at := -1.0
+	var off_at := -1.0
+	var max_scale := 1.0
+	var max_pulse := 0.0
+	var set_bad := ""
+	var back_at := -1.0
+	var alive_after_back := false
+	var total := cfg.alarm_in + cfg.alarm_hold + cfg.alarm_out
+	var end := DEAD_AT + total + 0.4
+	while true:
+		await get_tree().process_frame
+		var t := (Time.get_ticks_msec() - t0) / 1000.0
+		var lit := board.alarmed_cells()
+		if not lit.is_empty() and on_at < 0.0:
+			on_at = t
+			lit.sort()
+			var w := want.duplicate()
+			w.sort()
+			if lit != w:
+				set_bad = "%s (ждали %s)" % [str(lit), str(w)]
+		if on_at >= 0.0 and lit.is_empty() and off_at < 0.0:
+			off_at = t
+		if cells[0].alarm_level() >= 0.999 and full_at < 0.0:
+			full_at = t
+		for cell in cells:
+			max_scale = maxf(max_scale, cell.badge.scale.x)
+			max_pulse = maxf(max_pulse, cell.alarm_pulse())
+		if back_at < 0.0 and not game.has_mistake():
+			back_at = t
+		if back_at >= 0.0 and t > back_at + 0.1 and not lit.is_empty():
+			alive_after_back = true
+		if t > end:
+			break
+	var mat := cells[0].nest.material as ShaderMaterial
+	_check(on_at >= DEAD_AT - 0.03 and on_at <= DEAD_AT + 0.1 and set_bad == "",
+			"%s: подсветка через %.2f с после хода (ждали в миг трещины, %.2f с), числа %s" % [tag, on_at, DEAD_AT,
+			set_bad])
+	_check(mat != null and (mat.get_shader_parameter("alarm_color") as Color).is_equal_approx(Palette.GHOST_BAD),
+			"%s: цвет трубки не Palette.GHOST_BAD" % tag)
+	var full_by := DEAD_AT + cfg.alarm_in + 0.1
+	_check(full_at >= on_at and full_at <= full_by, "%s: подсветка целиком через %.2f с (ждали до %.2f)" % [tag,
+			full_at, full_by])
+	var pop_ok := max_scale <= 1.001 if rm else max_scale >= 1.0 + cfg.alarm_pop * 0.6
+	var pulse_ok := max_pulse <= 0.001 if rm else max_pulse >= 0.5
+	_check(pop_ok and pulse_ok, "%s: подскок гнезда до ×%.3f, пульс свечения до %.2f" % [tag, max_scale, max_pulse])
+	_check(alive_after_back, "%s: подсветка погасла вместе с возвратом блока (%.2f с), а должна держаться" % [tag,
+			back_at])
+	var off_want := DEAD_AT + total
+	_check(off_at >= off_want - 0.1 and off_at <= off_want + 0.2,
+			"%s: подсветка погасла через %.2f с (ждали %.2f)" % [tag, off_at, off_want])
+	var level_left := 0.0
+	for cell in cells:
+		level_left = maxf(level_left, cell.alarm_level())
+	_check(is_zero_approx(level_left) and is_equal_approx(cells[0].badge.scale.x, 1.0)
+			and not cells[0].is_processing(), "%s: после подсветки alarm %.2f, масштаб гнезда %.2f, _process %s" % [
+			tag, level_left, cells[0].badge.scale.x, cells[0].is_processing()])
+	# Снимают сразу: взятый блок, лёгший блок, новый уровень.
+	board.alarm_numbers(want)
+	await _frames(2)
+	board.emphasize_area(2)
+	_check(board.alarmed_cells().is_empty() and is_zero_approx(cells[0].alarm_level()),
+			"%s: взятый блок не снял подсветку" % tag)
+	board.clear_emphasis()
+	board.alarm_numbers(want)
+	await _frames(2)
+	_check(board.alarmed_cells().size() == want.size(), "%s: alarm_numbers подсветил %d из %d" % [tag,
+			board.alarmed_cells().size(), want.size()])
+	game.start_level(game.level)
+	await _frames(1)
+	_check(board.alarmed_cells().is_empty(), "%s: новый уровень оставил подсветку" % tag)
+	if rm or deep.is_empty():
+		return
+	# Тупик глубже (каждое число куда-то встаёт): общая подпись, без подсветки.
+	game.start_level(deep[0])
+	await get_tree().create_timer(_intro_end() + 0.1).timeout
+	_drop(game, deep[1], deep[2])
+	_check(game.has_mistake() and game.toast.shown_text().replace("\n", " ") == game.mistake_text(0),
+			"%s: тупик без числа без места — подпись «%s»" % [tag, game.toast.shown_text().replace("\n", " ")])
+	await get_tree().create_timer(DEAD_AT + 0.25).timeout
+	_check(board.alarmed_cells().is_empty(), "%s: тупик без числа без места, а подсвечено %s" % [tag,
+			str(board.alarmed_cells())])
+	await get_tree().create_timer(Game.MISTAKE_RETURN + Block.cfg().return_time).timeout
 
 
 ## Новые (не из before) всплывающие «+очки» на слое: id узлов FloatingText с текстом «+…». Старые тексты прошлых
@@ -5662,6 +5793,37 @@ func _find_dead_end_move(game: Game) -> Array:
 					if board.check_rect(r) and game.leads_to_dead_end(r, dims):
 						return [i, r]
 	return []
+
+
+## Тупиковые ходы текущего уровня для причины тупика (20.2): [[слот, место, числа без места] — первый ход, после
+## которого числу негде встать, [слот, место] — первый тупик без таких чисел]; не нашли — пустые.
+func _find_dead_number_move(game: Game) -> Array:
+	var board: Board = game.board
+	var with_dead: Array = []
+	var deep: Array = []
+	for i in game.tray.blocks.size():
+		var b: Block = game.tray.blocks[i]
+		if b == null:
+			continue
+		var dims_list: Array[Vector2i] = [b.cells]
+		if b.cells.x != b.cells.y:
+			dims_list.append(Vector2i(b.cells.y, b.cells.x))
+		for dims in dims_list:
+			for y in range(0, board.rows - dims.y + 1):
+				for x in range(0, board.cols - dims.x + 1):
+					var r := Rect2i(x, y, dims.x, dims.y)
+					if not board.check_rect(r):
+						continue
+					var s := game.solve_after(r, dims)
+					if s.status != ShikakuSolver.UNSOLVABLE:
+						continue
+					if not s.dead.is_empty() and with_dead.is_empty():
+						with_dead = [i, r, s.dead.duplicate()]
+					elif s.dead.is_empty() and deep.is_empty():
+						deep = [i, r]
+					if not with_dead.is_empty() and not deep.is_empty():
+						return [with_dead, deep]
+	return [with_dead, deep]
 
 
 func _place(game: Game, slot: int, r: Rect2i) -> void:
@@ -7880,8 +8042,10 @@ func _test_toast(game: Game) -> void:
 			and font != null and font.resource_path == FONT_PATH and fs == 30
 			and label.get_theme_color(&"font_color").is_equal_approx(Color.WHITE),
 			"текст сообщения не ToastText (Nunito 800, 30, белый, строки режет Toast)")
-	# = TOAST_TEXTS в tools/layout_model.py (20.1a: подписи про отмену убраны вместе с ней; 20.1d: урок сердец)
+	# = TOAST_TEXTS в tools/layout_model.py (20.1a: подписи про отмену убраны вместе с ней; 20.1d: урок сердец;
+	# 20.2: подписи ошибки Game.mistake_text)
 	var msgs: Array[String] = ["Подсказка откроется после просмотра рекламы", "Так остальные блоки не поместятся",
+			"Этому числу больше негде встать", "Этим числам больше негде встать",
 			"У тебя одно сердце: ошибка сожжёт его", "У тебя %d сердца: ошибка сжигает одно",
 			"У тебя %d сердец: ошибка сжигает одно"]
 	var line_h := font.get_height(fs)
