@@ -5,7 +5,10 @@
 и отражённые повторы после них, tools/make_levels.py: pack_level): md5
 канонической записи уровня (размер, решение, числа, блоки). Для уровней
 1..SOLVER_LEVELS — ещё статусы решателя для всех «первых ходов»
-(0 — решается, 1 — тупик, 2 — не уложился в лимит).
+(0 — решается, 1 — тупик, 2 — не уложился в лимит) и причины тупиков (20.2,
+ShikakuSolver.dead / model.dead_numbers): у каждого хода через «/» — «.» не
+тупик, «?» тупик без числа без места (общая подпись), иначе клетки чисел
+без места «x,y», через «+».
 Строки G — запасной процедурный генератор 1..PROC_LEVELS (tools/model.py).
 
 tests/selftest.gd считает то же самое в Godot и сравнивает построчно. Так
@@ -79,6 +82,29 @@ def solver_statuses(d):
     return "".join(res)
 
 
+def dead_reasons(d):
+    """20.2: причины тупиков первых ходов (порядок first_move_candidates) — см. шапку."""
+    out = []
+    named = dead = 0
+    for r in first_move_candidates(d):
+        pieces = list(d["pieces"])
+        k = M.key(r[2:])
+        for i, pc in enumerate(pieces):
+            if M.key(pc) == k:
+                del pieces[i]
+                break
+        st, _, _ = M.solve(d["cols"], d["rows"], d["numbers"], [r], pieces)
+        dn = M.dead_numbers(d["cols"], d["rows"], d["numbers"], [r], pieces)
+        assert not dn or st == M.UNSOLVABLE, (r, dn, st)
+        if st != M.UNSOLVABLE:
+            out.append(".")
+            continue
+        dead += 1
+        named += bool(dn)
+        out.append("+".join("%d,%d" % p for p in dn) if dn else "?")
+    return "/".join(out), dead, named
+
+
 def md5(d):
     return hashlib.md5(canonical(d).encode("ascii")).hexdigest()[:12]
 
@@ -88,17 +114,22 @@ def main():
     lines = [
         "# Эталон для tests/selftest.gd. Создан tools/make_expected.py — не правьте вручную.",
         "# pack_version=%d pack_count=%d generator_version=%d" % (ML.PACK_VERSION, len(levels), M.GENERATOR_VERSION),
-        "# L уровень md5[:12] статусы_первых_ходов(0=решается,1=тупик,2=лимит | -) — уровни игры",
+        "# L уровень md5[:12] статусы_первых_ходов(0=решается,1=тупик,2=лимит | -) причины_тупиков(20.2) — уровни игры",
         "# G уровень md5[:12] — запасной процедурный генератор",
     ]
-    dead = total = 0
+    dead = total = named = 0
     for level in range(1, GAME_LEVELS + 1):
         d = ML.pack_level(level, levels)
         st = solver_statuses(d) if level <= SOLVER_LEVELS else "-"
+        line = "L %d %s %s" % (level, md5(d), st)
         if st != "-":
             dead += st.count("1")
             total += len(st)
-        lines.append("L %d %s %s" % (level, md5(d), st))
+            why, n_dead, n_named = dead_reasons(d)
+            assert n_dead == st.count("1"), level
+            named += n_named
+            line += " " + why
+        lines.append(line)
     for level in range(1, PROC_LEVELS + 1):
         lines.append("G %d %s" % (level, md5(M.generate(level))))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
@@ -106,6 +137,8 @@ def main():
         f.write("\n".join(lines) + "\n")
     print("Записано:", OUT)
     print("Первых ходов проверено: %d, тупиковых: %d (%.0f%%)" % (total, dead, 100.0 * dead / max(1, total)))
+    print("20.2: из тупиков с числом без места: %d (%.0f%%), общая подпись: %d"
+          % (named, 100.0 * named / max(1, dead), dead - named))
 
 
 if __name__ == "__main__":

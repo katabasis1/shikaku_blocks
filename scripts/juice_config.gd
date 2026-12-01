@@ -243,16 +243,6 @@ func star_pitch(index: int) -> float:
 @export var dead_crack_time := 0.18
 @export var dead_hop := 16.0
 @export var dead_hop_time := 0.26
-## Причина тупика (20.2, Cell.alarm): число, которому после ошибки не осталось места, с трещины блока горит ореолом
-## магнита dead_number_time, с — дольше, чем блок возвращается в лоток (Game.MISTAKE_RETURN − MISTAKE_WARN = 0,45 с):
-## игрок видит число и на пустом месте. Ореол пульсирует с частотой dead_number_pulse, Гц (чаще магнита:
-## тревога, а не приглашение); гнездо качается «нет» — dead_number_shakes полукачаний на ±dead_number_shake px
-## экрана за dead_number_shake_time, с, затухая. «Меньше движения» — только ореол.
-@export var dead_number_time := 1.6
-@export var dead_number_pulse := 2.5
-@export var dead_number_shake := 7.0
-@export var dead_number_shake_time := 0.42
-@export var dead_number_shakes := 4
 ## Подсказка (14.6g, переделана 12.10): блок сразу взлетает из гнезда и летит на место за hint_float_time, с;
 ## искра (HintSpark) летит вместе с ним, под блоком (виден её золотой след), и в миг касания вспыхивает.
 ## Было: сначала искра от кнопки 0,42 с, потом блок 0,36 с — 0,78 с от нажатия до касания, игроку долго.
@@ -364,7 +354,6 @@ const OFF := {
 	# Тупик и подсказка
 	&"dead_dim": 0.0, &"dead_dim_in": 0.0, &"dead_dim_hold": 0.0, &"dead_dim_out": 0.0, &"dead_crack_time": 0.0,
 	&"dead_hop": 0.0, &"dead_hop_time": 0.0, &"hint_float_time": 0.0,
-	&"dead_number_pulse": 0.0, &"dead_number_shake": 0.0, &"dead_number_shake_time": 0.0,
 	# Магнит
 	&"pulse_freq": 0.0,
 	# Сердца
@@ -386,8 +375,6 @@ const KEEP_ON_OFF: Array[StringName] = [
 	&"win_mosaic", &"line_wave_width", &"win_wave_width", &"win_merge_gap", &"win_merge_radius",
 	&"curtain_cell", &"curtain_radius",
 	&"curtain_spread",
-	# Причина тупика (20.2): ореол числа без места — подсказка игроку, как и сообщение; качаний без размаха нет.
-	&"dead_number_time", &"dead_number_shakes",
 	# Дыхание лотка: период — делитель, фаза — сдвиг (размах 0 — дыхания нет). Биение сердца — так же.
 	&"idle_period", &"idle_phase", &"heart_beat_period",
 	# «Меньше движения» и «Качество» — свои режимы.

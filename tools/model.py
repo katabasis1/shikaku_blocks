@@ -192,25 +192,23 @@ def solve(cols, rows, numbers, placed, pieces, step_limit=4000, blocked=(), tint
     if st['aborted']: return UNKNOWN, [], st['steps']
     return (SOLVED if ok else UNSOLVABLE), (out if ok else []), st['steps']
 
-def stranded(cols, rows, numbers, placed, pieces, blocked=(), tints=None):
-    """Причина тупика (20.2, как ShikakuSolver.stranded_level): клетки непокрытых чисел, у которых нет ни одного
-    места — свободного прямоугольника их площади из оставшихся блоков (без чужих чисел, по правилам механик).
-    Порядок — как в numbers. [] — место есть у каждого (тупик глубже) или данные неконсистентны."""
+def dead_numbers(cols, rows, numbers, placed, pieces, blocked=(), tints=None):
+    """20.2, как ShikakuSolver.dead: клетки непокрытых чисел (порядок numbers), которым не осталось ни одного места —
+    ни одного прямоугольника их площади из оставшихся форм, на свободных клетках, без чужих чисел и по цвету."""
     if cols*rows > 62: return []
     occ = 0
     for r in placed: occ |= rect_mask(cols, r)
     for (x, y) in blocked: occ |= 1 << (y*cols+x)
     allnum = {p for p, v in numbers}
-    left = Counter(key(d) for d in pieces)
     kidx = {}
-    for d in pieces: kidx.setdefault(key(d), len(kidx))
-    nums = [(p, v) for p, v in numbers if not (occ >> (p[1]*cols+p[0])) & 1]
-    if len(nums) != len(pieces): return []
+    for d in pieces:
+        if key(d) not in kidx: kidx[key(d)] = len(kidx)
     out = []
-    for p, v in nums:
+    for p, v in numbers:
+        if (occ >> (p[1]*cols+p[0])) & 1: continue
         free = 0
         for (w, h) in shapes_for(v, kidx):
-            if w > cols or h > rows or left[key((w, h))] <= 0: continue
+            if w > cols or h > rows: continue
             for y0 in range(max(0, p[1]-h+1), min(p[1], rows-h)+1):
                 for x0 in range(max(0, p[0]-w+1), min(p[0], cols-w)+1):
                     if any((xx, yy) in allnum and (xx, yy) != p for yy in range(y0, y0+h) for xx in range(x0, x0+w)):
@@ -218,6 +216,27 @@ def stranded(cols, rows, numbers, placed, pieces, blocked=(), tints=None):
                     if not tint_ok(x0, y0, w, h, tints): continue
                     if rect_mask(cols, (x0, y0, w, h)) & occ == 0: free += 1
         if free == 0: out.append(p)
+    return out
+
+def brute_dead(cols, rows, numbers, placed, pieces):
+    """Эталон для dead_numbers без масок: число без единого прямоугольника своей площади из оставшихся форм."""
+    occ = set()
+    for (x,y,w,h) in placed: occ |= {(xx,yy) for yy in range(y,y+h) for xx in range(x,x+w)}
+    allnum = {p for p,v in numbers}
+    shapes = {key(d) for d in pieces}
+    out = []
+    for p, v in numbers:
+        if p in occ: continue
+        ok = False
+        for w in range(1, v+1):
+            if v % w or key((w, v//w)) not in shapes: continue
+            h = v//w
+            for x0 in range(p[0]-w+1, p[0]+1):
+                for y0 in range(p[1]-h+1, p[1]+1):
+                    if x0 < 0 or y0 < 0 or x0+w > cols or y0+h > rows: continue
+                    cs = {(xx,yy) for yy in range(y0,y0+h) for xx in range(x0,x0+w)}
+                    if not (cs & occ) and not any(c in allnum and c != p for c in cs): ok = True
+        if not ok: out.append(p)
     return out
 
 # ---------------- эталонный перебор для сверки ----------------
@@ -266,6 +285,7 @@ if __name__ == '__main__':
     rnd = random.Random(1)
     fb = 0; stats = Counter(); maxsteps = Counter(); tsum = 0.0; nsolve = 0; mism = 0
     steps_all = []
+    dead_mism = dead_states = dead_named = 0
     for L in range(1, N+1):
         d = generate(L); cols, rows = d['cols'], d['rows']; nums = d['numbers']
         fb += d['fallback']
@@ -279,6 +299,10 @@ if __name__ == '__main__':
             if stt == SOLVED: check_solution(cols, rows, nums, placed, pieces, sol)
             if stt != UNKNOWN and (L <= 60 or rnd.random() < 0.15):
                 if (stt == SOLVED) != brute_solvable(cols, rows, nums, placed, pieces): mism += 1
+            # 20.2: число без места — только в тупике, и совпадает с эталоном без масок
+            dn = dead_numbers(cols, rows, nums, placed, pieces)
+            if dn != brute_dead(cols, rows, nums, placed, pieces) or (dn and stt != UNSOLVABLE): dead_mism += 1
+            if stt == UNSOLVABLE: dead_states += 1; dead_named += bool(dn)
             # случайный локально допустимый ход
             occ = set()
             for (x,y,w,h) in placed: occ |= {(xx,yy) for yy in range(y,y+h) for xx in range(x,x+w)}
@@ -295,5 +319,6 @@ if __name__ == '__main__':
             pi, r = rnd.choice(moves); placed.append(r); pieces.pop(pi)
     print(f"levels={N} fallback={fb}")
     print(f"solves={nsolve} SOLVED={stats[SOLVED]} UNSOLVABLE={stats[UNSOLVABLE]} UNKNOWN={stats[UNKNOWN]} brute-mismatch={mism}")
+    print(f"dead numbers (20.2): тупиков {dead_states}, из них с числом без места {dead_named}; расхождений {dead_mism}")
     steps_all.sort()
     print(f"steps: median={steps_all[len(steps_all)//2]} p99={steps_all[int(len(steps_all)*0.99)]} max={steps_all[-1]}; avg py time={tsum/nsolve*1000:.2f} ms")

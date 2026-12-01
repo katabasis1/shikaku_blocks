@@ -547,6 +547,17 @@ func _test_levels(n: int) -> void:
 					_fails += 1
 			else:
 				_checks += 1
+			if expected.why.has(level):
+				var why := _first_move_dead(d)
+				if why != expected.why[level]:
+					st_errors += 1
+					if st_errors <= MAX_REPORTS:
+						_check(false, "уровень %d: числа без места (20.2) расходятся с Python-моделью\n         Godot:  %s\n         Python: %s"
+								% [level, why, expected.why[level]])
+					else:
+						_fails += 1
+				else:
+					_checks += 1
 
 		var none: Array[Rect2i] = []
 		var pieces: Array[Vector2i] = []
@@ -577,7 +588,8 @@ func _test_levels(n: int) -> void:
 
 
 func _load_expected() -> Dictionary:
-	var res := {"pack_version": -1, "pack_count": -1, "generator_version": -1, "md5": {}, "st": {}, "gmd5": {}}
+	var res := {"pack_version": -1, "pack_count": -1, "generator_version": -1, "md5": {}, "st": {}, "why": {},
+			"gmd5": {}}
 	if not FileAccess.file_exists(EXPECTED_PATH):
 		return res
 	var text := FileAccess.get_file_as_string(EXPECTED_PATH)
@@ -599,6 +611,8 @@ func _load_expected() -> Dictionary:
 			res["md5"][lvl] = f[2]
 			if f.size() > 3 and f[3] != "-":
 				res["st"][lvl] = f[3]
+			if f.size() > 4:
+				res["why"][lvl] = f[4]  # 20.2: причины тупиков первых ходов
 		elif f[0] == "G":
 			res["gmd5"][lvl] = f[2]
 	return res
@@ -822,6 +836,35 @@ static func _first_move_statuses(d: Dictionary) -> String:
 		var sv := ShikakuSolver.run(d.cols, d.rows, d.numbers, placed, pieces)
 		s += str(sv.status)
 	return s
+
+
+## 20.2: причины тупиков первых ходов — как dead_reasons в tools/make_expected.py: «.» не тупик, «?» тупик без
+## числа без места, иначе клетки ShikakuSolver.dead «x,y» через «+»; ходы — через «/». Заодно: число без места
+## бывает только в тупике.
+static func _first_move_dead(d: Dictionary) -> String:
+	var out := PackedStringArray()
+	for item in _first_moves(d):
+		var r: Rect2i = item
+		var pieces: Array[Vector2i] = []
+		pieces.assign(d.pieces)
+		var k := ShikakuSolver.shape_key(r.size)
+		for i in pieces.size():
+			if ShikakuSolver.shape_key(pieces[i]) == k:
+				pieces.remove_at(i)
+				break
+		var placed: Array[Rect2i] = [r]
+		var sv := ShikakuSolver.run(d.cols, d.rows, d.numbers, placed, pieces)
+		if sv.status != ShikakuSolver.UNSOLVABLE:
+			out.append("." if sv.dead.is_empty() else "!")
+			continue
+		if sv.dead.is_empty():
+			out.append("?")
+			continue
+		var cells := PackedStringArray()
+		for c in sv.dead:
+			cells.append("%d,%d" % [c.x, c.y])
+		out.append("+".join(cells))
+	return "/".join(out)
 
 
 # --- 5. Очки и сохранения --------------------------------------------------------
@@ -7840,8 +7883,7 @@ func _test_toast(game: Game) -> void:
 	# = TOAST_TEXTS в tools/layout_model.py (20.1a: подписи про отмену убраны вместе с ней; 20.1d: урок сердец)
 	var msgs: Array[String] = ["Подсказка откроется после просмотра рекламы", "Так остальные блоки не поместятся",
 			"У тебя одно сердце: ошибка сожжёт его", "У тебя %d сердца: ошибка сжигает одно",
-			"У тебя %d сердец: ошибка сжигает одно", "Так этому числу не останется места",
-			"Так этим числам не останется места"]
+			"У тебя %d сердец: ошибка сжигает одно"]
 	var line_h := font.get_height(fs)
 	var pad := t.get_theme_stylebox(&"panel").get_minimum_size()
 	var loc := TranslationServer.get_locale()

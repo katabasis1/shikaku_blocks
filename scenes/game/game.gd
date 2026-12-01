@@ -563,16 +563,13 @@ func has_mistake() -> bool:
 ## серии обнуляются. Блок ложится (удар, «нота»), через MISTAKE_WARN с предупреждение — тряска и красный, затем
 ## трещина, звук ошибки и темнота поля (_play_dead_end), через MISTAKE_RETURN — сам обратно в гнездо
 ## (_return_mistake). Сердце на полосе (HeartsBar, 20.1c) гаснет само: трещина в миг трещины блока, затем «пуф».
-## Подпись объясняет причину (20.2, dead_end_text): числа, которым после хода не осталось места (stranded_after), —
-## в подписи, а в миг трещины их гнёзда горят и качаются «нет» (Board.alarm_numbers). Таких нет — общая подпись.
-## Последнее сердце — поле стоит (_on_hearts_out) после возврата блока.
+## Подпись объясняет причину. Последнее сердце — поле стоит (_on_hearts_out) после возврата блока.
 func _on_mistake(b: Block, i: int, r: Rect2i) -> void:
 	coach.on_mistake()  # и урок сердец пройден (20.1d)
 	flush_mistake()
-	var lost := stranded_after(r, b.cells)  # блок ещё в лотке: его форму снимает stranded_after
 	tray.clear_slot(i)
 	board.place_block(b, r)
-	_mistake = {"block": b, "slot": i, "rect": r, "stranded": lost}
+	_mistake = {"block": b, "slot": i, "rect": r}
 	hearts.lose()
 	# Метрика (20.1e): ошибка — dead_end; на уровне с сердцами — heart_lost, последнее — hearts_out (сразу, в кадре
 	# хода: окно откроется позже, когда блок вернётся, а игрок может уйти раньше).
@@ -589,29 +586,18 @@ func _on_mistake(b: Block, i: int, r: Rect2i) -> void:
 	t.tween_callback(_play_dead_end.bind(b, session))
 	t.tween_interval(maxf(MISTAKE_RETURN - MISTAKE_WARN, 0.0))
 	t.tween_callback(_return_mistake.bind(b, session))
-	toast.show_text(tr(dead_end_text(lost.size())), 2.5)
+	toast.show_text(tr("Так остальные блоки не поместятся"), 2.5)
 	update_hud()
 
 
-## Подпись ошибки (20.2) по числу чисел без места: одно, несколько или ни одного (тупик глубже — общая). msgid.
-static func dead_end_text(stranded: int) -> String:
-	if stranded == 1:
-		return "Так этому числу не останется места"  # msgid
-	if stranded > 1:
-		return "Так этим числам не останется места"  # msgid
-	return "Так остальные блоки не поместятся"  # msgid
-
-
 ## Тупик (14.6g), в миг предупреждения неверного блока (MISTAKE_WARN после хода — он уже лёг): звук ошибки, поле
-## на миг темнеет, блок трескается (сердце трескается само — HeartsBar; полоса больше не вздрагивает, 20.1c), числа
-## без места горят и качаются «нет» — темнота поля их не трогает (20.2, Board.alarm_numbers). Блок уже вернулся
-## (нажатие на лоток, подсказка) или уровень сменился — ничего.
+## на миг темнеет, блок трескается (сердце трескается само — HeartsBar; полоса больше не вздрагивает, 20.1c). Блок
+## уже вернулся (нажатие на лоток, подсказка) или уровень сменился — ничего.
 func _play_dead_end(placed: Block, at_session: int) -> void:
 	if at_session != session or _mistake.get("block") != placed or not is_instance_valid(placed) \
 			or placed.get_parent() != board.blocks_root:
 		return
 	Audio.play(Audio.ERROR, 0.0, 1.0)
-	board.alarm_numbers(_mistake.get("stranded", []))
 	board.dim_flash()
 	placed.crack()
 
@@ -753,32 +739,15 @@ func remaining_pieces() -> Array[Vector2i]:
 
 ## Ход «блок dims на место r» оставляет поле нерешаемым.
 func leads_to_dead_end(r: Rect2i, dims: Vector2i) -> bool:
-	return solve(_placed_with(r), _pieces_without(dims)).status == ShikakuSolver.UNSOLVABLE
-
-
-## Причина тупика (20.2): клетки чисел, которым после хода «блок dims на место r» не остаётся ни одного места
-## (ShikakuSolver.stranded_level), в порядке чисел уровня. Пусто — тупик глубже: место есть у каждого числа, но не
-## у всех сразу. Блок dims ещё в лотке (как в leads_to_dead_end).
-func stranded_after(r: Rect2i, dims: Vector2i) -> Array[Vector2i]:
-	return ShikakuSolver.stranded_level(level_data, _placed_with(r), _pieces_without(dims))
-
-
-## Поставленные блоки и ещё r.
-func _placed_with(r: Rect2i) -> Array[Rect2i]:
 	var placed := placed_rects()
 	placed.append(r)
-	return placed
-
-
-## Оставшиеся блоки без одного блока формы dims (того, что ставят).
-func _pieces_without(dims: Vector2i) -> Array[Vector2i]:
 	var pieces := remaining_pieces()
 	var key := ShikakuSolver.shape_key(dims)
 	for k in pieces.size():
 		if ShikakuSolver.shape_key(pieces[k]) == key:
 			pieces.remove_at(k)
 			break
-	return pieces
+	return solve(placed, pieces).status == ShikakuSolver.UNSOLVABLE
 
 
 # --- Победа и навигация ---------------------------------------------------------
