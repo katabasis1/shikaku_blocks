@@ -20,6 +20,7 @@ extends RefCounted
 ## 20.2: dead — непокрытые числа, которым уже негде встать (причина тупика для подписи и подсветки, Game._on_mistake).
 ## Python-копия — dead_numbers в tools/model.py (сверка с перебором без масок — brute_dead там же), эталон по
 ## первым ходам уровней 1–60 — tools/make_expected.py (tests/expected_levels.txt, selftest _first_move_dead).
+## 20.3: places — мест у каждого непокрытого числа (подсказка, ступень 1: «посмотри сюда»).
 
 enum { SOLVED, UNSOLVABLE, UNKNOWN }
 
@@ -38,6 +39,10 @@ var steps: int = 0
 ## их площади из оставшихся форм блоков, свободного и без чужих чисел (порядок — как в numbers). Считается до
 ## перебора при любом исходе, кроме неподходящих данных; пусто — каждое число куда-то встаёт (тупик глубже).
 var dead: Array[Vector2i] = []
+## Подсказка, ступень 1 (20.3, HintController.look_target): сколько мест у каждого непокрытого числа — прямоугольников
+## его площади из оставшихся форм, свободных и без чужих чисел ({клетка числа: мест}); 0 — число в dead. Считается
+## вместе с dead.
+var places: Dictionary = {}
 
 var _occ: int = 0
 var _left := PackedInt32Array()
@@ -129,6 +134,7 @@ func _solve(cols: int, rows: int, numbers: Array, placed: Array[Rect2i],
 	_cand_keys.clear()
 	_cand_rects.clear()
 	dead.clear()
+	places.clear()
 	for n in numbers:
 		var p: Vector2i = n.pos
 		if ((_occ >> (p.y * cols + p.x)) & 1) == 1:
@@ -154,6 +160,7 @@ func _solve(cols: int, rows: int, numbers: Array, placed: Array[Rect2i],
 					rects.append(r)
 					if (m & _occ) == 0:
 						free += 1
+		places[p] = free
 		if free == 0:
 			dead.append(p)
 		_cand_masks.append(masks)

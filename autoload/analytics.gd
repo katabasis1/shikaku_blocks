@@ -51,6 +51,8 @@ var _run_start_ms: int = 0
 var _first_move: bool = false
 var _dead_ends: int = 0
 var _hints: int = 0
+## Ступени 1 подсказки «посмотри сюда» (20.3) в попытке.
+var _looks: int = 0
 
 
 func _ready() -> void:
@@ -127,6 +129,7 @@ func run_start(n: int, daily: bool, replay: bool) -> void:
 	_first_move = false
 	_dead_ends = 0
 	_hints = 0
+	_looks = 0
 	_run_goal("start", "replay" if replay else "new")
 
 
@@ -176,12 +179,23 @@ func run_hint(paid: bool) -> void:
 	goal("hint", {"hint": {run_key: "ad" if paid else "free"}})
 
 
+## Подсказка, ступень 1 (20.3): «посмотри сюда» — та же цель hint со значением "look" (доли ступеней 1 и 2 —
+## PLAN 21.5); в итогах попытки — look, если была. В hint итогов не входит: звезду не забирает.
+func run_hint_look() -> void:
+	if run_key.is_empty():
+		return
+	_looks += 1
+	goal("hint", {"hint": {run_key: "look"}})
+
+
 ## Победа: level_win (daily_win) — звёзды, время, подсказки, ошибки; extra — добавить (сердца — hearts, серия дня —
 ## streak; Game._analytics_extra).
 func run_win(stars: int, extra: Dictionary = {}) -> void:
 	if run_key.is_empty():
 		return
 	var info := {"stars": stars, "time": span(_run_seconds()), "hint": _hints, "dead": _dead_ends}
+	if _looks > 0:
+		info["look"] = _looks
 	info.merge(extra)
 	_run_goal("win", info)
 	run_key = ""
@@ -193,6 +207,8 @@ func run_end(reason: StringName, placed: int, total: int, extra: Dictionary = {}
 	if run_key.is_empty():
 		return
 	var info := {"time": span(_run_seconds()), "hint": _hints, "dead": _dead_ends}
+	if _looks > 0:
+		info["look"] = _looks
 	if placed >= 0 and total > 0:
 		info["placed"] = "%d/%d" % [placed, total]
 	info.merge(extra)

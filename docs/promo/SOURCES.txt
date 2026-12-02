@@ -1,8 +1,8 @@
 # Отпечаток картинок docs/promo: пишет tools/promo_art.py, сверяет tools/promo_check.py. Не править руками.
 # источники
 116e94e7c071f1831e0df16a61e8a6d66fd6474a  tools/promo_art.py
-1a416411c126957333c0d22bc7a79a6bdd62f1fa  scenes/game/block.gd
-f54183aa81562f2ca8f5f5324f6c9fe8731a4db0  scenes/game/board.gd
+e86d104571d5ee87fa1de17162b2c93f00141be7  scenes/game/block.gd
+d53ecdd3562f0a1a30217b46e14e2f65922d24fb  scenes/game/board.gd
 adbae38792ec886d161583652148d200fcf8ca3d  scenes/game/hud_header.gd
 21bb57ca007ff95660e9ee7ddba8a914151cf546  scenes/ui/background.gd
 f77f2d2bf9fa12d260ebf88336366d935fbb8987  scenes/ui/tutorial_hand.tscn
@@ -10,7 +10,7 @@ db208e3cc493fc299c7c637a90a86046ff72f5f2  scripts/palette.gd
 dbacef1323df4d6e6bcc98a84b050b67c1b05daf  shaders/background.gdshader
 b4883baa419416b83e5021ffff84123a1e2a8de7  shaders/block.gdshader
 ea7dff94729b994537e3609d0aa4a6dbd8f67940  shaders/board.gdshader
-aa21b9acd0da981bb1a416afca5c3b0adfb52954  shaders/nest.gdshader
+cb4abc29257a304317baea7386e43becb54b69f1  shaders/nest.gdshader
 51e6f68ac85a975579e67e37231703fa9d9099a2  shaders/win_rays.gdshader
 c56551bbc9fb35ef6917c2b434cabacaf5390545  shaders/sdf.gdshaderinc
 801be1398a9220c79d66e575cd82c0d296190afb  assets/icons/sparkle.png

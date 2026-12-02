@@ -60,6 +60,12 @@ msgstr "The ad didn't load. Try again or start over"
 msgid "Подсказка откроется после просмотра рекламы"
 msgstr "Watch the ad to unlock the hint"
 
+msgid "У этого числа только одно место"
+msgstr "This number has only one spot"
+
+msgid "Начни с этого числа"
+msgstr "Start with this number"
+
 msgid "Число — это размер блока. Перетащи блок на его число"
 msgstr "The number is the block's size. Drag each block onto its number"
 

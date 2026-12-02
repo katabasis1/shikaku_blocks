@@ -55,5 +55,17 @@ git push -u origin main
 загрузить папку в Pod. Агент найдёт `project.godot` и `tools/save.py` (см. начало `PROGRESS.md`).
 
 ## CI (20.0b)
-Нужна точная версия Godot: в редакторе Справка → О Godot (например, 4.7.1.stable). Агент добавит
-`.github/workflows/selftest.yml`, и вкладка Actions на GitHub будет показывать, прошли ли selftest и проверки.
+Файл `.github/workflows/ci.yml` (02.12). Запускается сам на каждый Push в `main` и на pull request; вручную —
+вкладка **Actions** → **CI** → **Run workflow**. Два задания идут параллельно:
+- **Проверки без Godot** — `check_gd.py`, `check_shell.py`, эталон уровней (`make_expected.py` не должен менять
+  `tests/expected_levels.txt`), модели (`model.py`, `hearts_model.py`, `chapters_model.py`, `quality_model.py`,
+  `layout_model.py`, `sim_tutorial.py`), переводы (`make_po.py`), страница игры (`promo_check.py`);
+- **selftest в Godot** — Godot `4.7-stable` для Linux (переменная `GODOT_VERSION` вверху файла; скачивается с
+  GitHub и кэшируется), `--import`, затем `tests/selftest.tscn` без окна (`--headless`). Полный вывод — в артефакте
+  `selftest-log` внизу страницы прогона.
+
+Итог — значок у коммита: зелёная галочка или красный крестик (и письмо от GitHub). Крестик — откройте прогон, шаг с
+ошибкой и пришлите агенту его вывод (для selftest — файл из `selftest-log`). Без окна шейдеры не компилируются: их
+ошибки CI не ловит — они видны только в редакторе и в игре. Обновили Godot — поменяйте `GODOT_VERSION` (как в
+названии релиза на GitHub, например `4.7.1-stable`). Публичному репозиторию минуты Actions бесплатны; приватному на
+бесплатном тарифе — 2000 минут в месяц, прогон — порядка 5–10 минут.
