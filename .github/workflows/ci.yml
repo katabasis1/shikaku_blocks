@@ -1,0 +1,105 @@
+# CI (PLAN 20.0b): на каждый push в main, pull request и по кнопке (Actions → CI → Run workflow).
+# Два задания параллельно:
+#   checks   — проверки без Godot: check_gd, HTML-оболочка, эталоны Python-моделей, переводы, страница игры;
+#   selftest — самопроверка в Godot той же сборки, что у пользователя (--headless: шейдеры не компилируются,
+#              их ошибки видны только в редакторе и в игре — README, «Самопроверка в Godot»).
+# Красный крестик у коммита — открыть задание, шаг с ошибкой; полный вывод selftest — в артефакте selftest-log.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # У пользователя — v4.7.stable.official.5b4e0cb0f (вывод selftest 02.12). Новая версия Godot — поменять здесь.
+  GODOT_VERSION: "4.7-stable"
+  PYTHONUTF8: "1"
+
+jobs:
+  checks:
+    name: Проверки без Godot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Библиотеки Python
+        run: python -m pip install --quiet numpy pillow
+      - name: GDScript (check_gd)
+        run: python tools/check_gd.py
+      - name: HTML-оболочка (check_shell)
+        run: python tools/check_shell.py
+      - name: Эталон уровней совпадает с моделью (make_expected)
+        run: |
+          python tools/make_expected.py
+          git diff --exit-code tests/expected_levels.txt
+      - name: Модели (решатель, сердца, главы, качество, раскладки, обучение)
+        run: |
+          python tools/model.py
+          python tools/hearts_model.py
+          python tools/chapters_model.py
+          python tools/quality_model.py
+          python tools/layout_model.py
+          python tools/sim_tutorial.py
+      - name: Переводы (make_po)
+        run: |
+          python tools/make_po.py
+          git diff --exit-code locale/
+      - name: Страница игры (promo_check)
+        run: python tools/promo_check.py
+
+  selftest:
+    name: selftest в Godot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Godot из кэша
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+      - name: Скачать Godot
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          name="Godot_v${GODOT_VERSION}_linux.x86_64"
+          mkdir -p ~/godot
+          for repo in godot godot-builds; do
+            url="https://github.com/godotengine/${repo}/releases/download/${GODOT_VERSION}/${name}.zip"
+            if curl -fsSL --retry 3 -o /tmp/godot.zip "$url"; then echo "скачан: $url"; break; fi
+          done
+          test -s /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d ~/godot
+          mv ~/godot/"${name}" ~/godot/godot
+          chmod +x ~/godot/godot
+      - name: Версия Godot
+        run: ~/godot/godot --headless --version
+      - name: Импорт ресурсов
+        run: timeout 600 ~/godot/godot --headless --path . --import
+      - name: selftest
+        run: |
+          set +e
+          timeout 1200 ~/godot/godot --headless --path . res://tests/selftest.tscn 2>&1 | tee selftest.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" -ne 0 ]; then echo "::error::selftest: код выхода $code"; exit 1; fi
+          grep -q "САМОПРОВЕРКА ПРОЙДЕНА" selftest.log || { echo "::error::selftest не дошёл до итога"; exit 1; }
+      - name: Вывод selftest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-log
+          path: selftest.log
+          if-no-files-found: ignore

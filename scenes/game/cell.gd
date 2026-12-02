@@ -29,10 +29,6 @@ const DIGIT_OUTLINE := 7
 const HOP_LIFT := 6.0
 ## Причина тупика (20.2): после подскока (alarm_pop) гнездо пружинит обратно за столько секунд.
 const ALARM_SETTLE := 0.22
-## Подсказка, ступень 1 (20.3, look): прыжок гнезда вдвое выше и дольше «щелчка» места (snap_hop, snap_time) ...
-const LOOK_HOP_K := 2.0
-## ... раз в столько секунд (после прыжка).
-const LOOK_PERIOD := 1.2
 
 @onready var badge: Control = $Badge
 @onready var nest: ColorRect = $Badge/Nest
@@ -63,8 +59,6 @@ var _alarm_pop_tween: Tween
 var _alarm_t: float = 0.0
 var _alarm_freq: float = 0.0
 var _alarm_pulse: float = 0.0
-var _look_tween: Tween
-var _looking := false
 
 
 func _ready() -> void:
@@ -100,7 +94,6 @@ func set_px(px: float) -> void:
 
 
 func set_emphasis(mode: int) -> void:
-	_stop_look()
 	if mode == _emphasis:
 		return
 	_emphasis = mode
@@ -121,42 +114,6 @@ func set_emphasis(mode: int) -> void:
 	_emphasis_tween.tween_property(badge, "modulate", DIM_COLOR if mode == EMPHASIS_DIM else Color.WHITE, 0.15)
 	if _pulse_freq <= 0.0 and _pulse > 0.0:
 		_emphasis_tween.tween_method(_set_pulse, _pulse, 0.0, MAGNET_TIME)
-
-
-## Подсказка, ступень 1 (20.3, Board.look_at): «посмотри сюда» — гнездо как магнит (EMPHASIS_MATCH: ×1,08, выше,
-## ореол и кольцо, пульс) и раз в LOOK_PERIOD подпрыгивает (hop: snap_hop и snap_time ×LOOK_HOP_K). «Меньше движения» и
-## «Без эффектов» — без прыжков (пульс гасит сам set_emphasis). Держится, пока поле не изменится или игрок не возьмёт
-## блок: любой set_emphasis снимает (Board.emphasize_area, Board.clear_look).
-func look() -> void:
-	set_emphasis(EMPHASIS_MATCH)
-	_looking = true
-	var c := Juice.shared_config()
-	if GameState.reduce_motion or c.snap_hop <= 0.0 or c.snap_time <= 0.0:
-		return
-	var extra := c.snap_hop * LOOK_HOP_K
-	var time := c.snap_time * LOOK_HOP_K
-	_look_tween = create_tween().set_loops()
-	_look_tween.tween_interval(0.18)  # hop ждёт, пока включится магнит (модуляция — 0,15 с)
-	_look_tween.tween_callback(func() -> void: hop(extra, time))
-	_look_tween.tween_interval(LOOK_PERIOD)
-
-
-## Снять «посмотри сюда» (20.3): гнездо — обычное.
-func clear_look() -> void:
-	if _looking:
-		set_emphasis(EMPHASIS_NONE)
-
-
-## Подсвечено ли «посмотри сюда» (20.3; selftest).
-func is_looking() -> bool:
-	return _looking
-
-
-func _stop_look() -> void:
-	_looking = false
-	if _look_tween and _look_tween.is_valid():
-		_look_tween.kill()
-	_look_tween = null
 
 
 ## «Щелчок» допустимого места (14.2, Board.snap_preview): гнездо-магнит подпрыгивает — крупнее на долю extra

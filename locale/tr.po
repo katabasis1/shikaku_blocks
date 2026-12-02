@@ -60,12 +60,6 @@ msgstr "Reklam yüklenmedi. Tekrar dene ya da baştan başla"
 msgid "Подсказка откроется после просмотра рекламы"
 msgstr "İpucu için reklamı izle"
 
-msgid "У этого числа только одно место"
-msgstr "Bu sayının tek bir yeri var"
-
-msgid "Начни с этого числа"
-msgstr "Bu sayıyla başla"
-
 msgid "Число — это размер блока. Перетащи блок на его число"
 msgstr "Sayı, bloğun boyutudur. Her bloğu kendi sayısına sürükle"
 

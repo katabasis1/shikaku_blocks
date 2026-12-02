@@ -4,17 +4,9 @@ extends Node
 ## (только в Яндекс Играх). Ставит блок на место из решения от текущей расстановки. Тупика на поле не бывает
 ## (20.1a: ошибочный блок сам возвращается в лоток), поэтому и откатывать нечего; ошибочный блок, который ещё
 ## трескается, подсказка сначала возвращает (Game.flush_mistake).
-##
-## 20.3: две ступени. Первое нажатие на поле — бесплатное «посмотри сюда» (look): гнездо числа, с которого начать
-## (look_target: число с единственным местом — вынужденный ход решателя; нет такого — с наименьшим числом мест),
-## подсвечено как магнит и подпрыгивает (Board.look_at, Cell.look), над полем — подпись; звезду не забирает, рекламы не
-## просит. Второе нажатие на том же поле — блок этого числа на место (give: бесплатные, дальше реклама, минус звезда).
-## Поле изменилось (лёг блок) — снова с первой ступени. Флаг hint_step1_free = 0 — сразу блок, как до 20.3.
 
 ## Бесплатных подсказок на уровень по умолчанию. YSDK может заменить число remote flag-ом.
 const FREE_PER_LEVEL := 1
-## Подпись ступени 1 держится столько секунд.
-const LOOK_TOAST := 2.4
 
 ## Сколько подсказок взято на этом уровне (каждая — минус звезда, не ниже 1: Hearts.stars).
 var used: int = 0
@@ -22,12 +14,6 @@ var used: int = 0
 var ad_pending: bool = false
 ## Текущая подсказка дана за рекламу (give(true)) — для цели hint в Метрике.
 var _paid: bool = false
-## Сколько раз на уровне показана ступень 1 «посмотри сюда» (20.3; звёзд не забирает).
-var looks: int = 0
-## Ступень 1 показана на поле с этим числом ходов (Game.moves.size()); -1 — не показана.
-var _look_moves: int = -1
-## Клетка числа ступени 1: ступень 2 на том же поле ставит его блок.
-var _look_cell := Board.NO_LOOK
 
 var _game: Game
 
@@ -40,9 +26,6 @@ func setup(game: Game) -> void:
 func reset() -> void:
 	used = 0
 	ad_pending = false
-	looks = 0
-	_look_moves = -1
-	_look_cell = Board.NO_LOOK
 
 
 ## Сколько бесплатных подсказок осталось на уровне (счётчик на кнопке, 13.2b).
@@ -50,14 +33,9 @@ func free_left() -> int:
 	return maxi(0, YSDK.free_hints_per_level() - used)
 
 
-## Следующая подсказка — только после рекламы (значок на кнопке). Ступень 1 (20.3) — без рекламы.
+## Следующая подсказка — только после рекламы (значок на кнопке).
 func needs_ad() -> bool:
-	return YSDK.is_rewarded_available() and used >= YSDK.free_hints_per_level() and not next_is_look()
-
-
-## Следующее нажатие — ступень 1 «посмотри сюда» (20.3): флаг hint_step1_free и на этом поле её ещё не было.
-func next_is_look() -> bool:
-	return YSDK.hint_step1_free() and _look_moves != _game.moves.size()
+	return YSDK.is_rewarded_available() and used >= YSDK.free_hints_per_level()
 
 
 ## Нажатие «Подсказки» сейчас сработает: уровень идёт и сердца не кончились (Game.can_play), не пауза, блок не
@@ -72,54 +50,11 @@ func request() -> void:
 	if not can_request():
 		return
 	var g := _game
-	if next_is_look() and look():
-		return
 	if needs_ad():
 		ad_pending = true
 		YSDK.show_rewarded(_on_ad_finished.bind(g.session))
 		return
 	give()
-
-
-## Ступень 1 (20.3): подсветить число, с которого начать (look_target), и подписать: одно место — «У этого числа
-## только одно место», иначе — «Начни с этого числа». Ошибочный блок сначала возвращается в гнездо. Показать нечего
-## (решатель не дошёл до кандидатов) — false, на этом поле ступени 1 больше нет: request сразу даёт блок.
-func look() -> bool:
-	var g := _game
-	if g.drag.is_busy():
-		return false
-	g.flush_mistake()  # ошибочный блок ещё на поле — сначала в гнездо
-	if not g.can_play():
-		return false
-	_look_moves = g.moves.size()
-	var s := g.solve(g.placed_rects(), g.remaining_pieces())
-	var p := look_target(s)
-	if p == Board.NO_LOOK or not g.board.look_at(p):
-		_look_cell = Board.NO_LOOK
-		return false
-	_look_cell = p
-	looks += 1
-	var forced := int(s.places.get(p, 0)) == 1
-	g.toast.show_text(tr("У этого числа только одно место") if forced else tr("Начни с этого числа"), LOOK_TOAST)
-	Audio.play(Audio.HINT, 0.0)
-	Analytics.run_hint_look()
-	GameState.hint_used.emit(g.level)  # кнопку нашли — обучение больше не зовёт к ней
-	g.update_hud()
-	return true
-
-
-## Число ступени 1 (20.3): из непокрытых — с наименьшим числом мест (ShikakuSolver.places), но хотя бы с одним; при
-## равенстве — первое по порядку чисел уровня. Одно место — вынужденный ход: так число встаёт в любом решении.
-## Чисел с местом нет — Board.NO_LOOK.
-static func look_target(s: ShikakuSolver) -> Vector2i:
-	var best := Board.NO_LOOK
-	var best_n := 0
-	for p: Vector2i in s.places:
-		var n := int(s.places[p])
-		if n >= 1 and (best == Board.NO_LOOK or n < best_n):
-			best = p
-			best_n = n
-	return best
 
 
 ## Подсказка без проверки рекламы: поставить верный блок. paid — после рекламы за награду
@@ -133,15 +68,8 @@ func give(paid := false) -> void:
 		return
 	_paid = paid
 	var s := g.solve(g.placed_rects(), g.remaining_pieces())
-	if s.status == ShikakuSolver.SOLVED:
-		# 20.3: после «посмотри сюда» на том же поле — блок того самого числа.
-		var own: Array[Rect2i] = []
-		if _look_moves == g.moves.size():
-			for r: Rect2i in s.solution:
-				if r.has_point(_look_cell):
-					own.append(r)
-		if (not own.is_empty() and _place(own)) or _place(s.solution):
-			return
+	if s.status == ShikakuSolver.SOLVED and _place(s.solution):
+		return
 	# Решатель не уложился в лимит (на уровнях игры такого не бывает) — эталонное решение.
 	if _place(g.level_data.solution):
 		return

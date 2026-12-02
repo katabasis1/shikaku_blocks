@@ -39,8 +39,6 @@ const DEFAULT_HEARTS := 3
 const DEFAULT_HEARTS_FROM_LEVEL := 4
 const DEFAULT_REVIVE_MAX := 3
 const DEFAULT_REVIVE_FREE_ON_FAIL := 1
-## Подсказка в две ступени (20.3, флаг hint_step1_free): 1 — сначала бесплатное «посмотри сюда», 0 — сразу блок.
-const DEFAULT_HINT_STEP1_FREE := 1
 ## Пределы флагов Remote Config (16.2a): значение вне пределов прижимается к краю, не число — значение по умолчанию.
 const FLAG_FROM_LEVEL_MIN := 1
 const FLAG_FROM_LEVEL_MAX := 1000
@@ -272,7 +270,6 @@ var _hearts: int = DEFAULT_HEARTS
 var _hearts_from_level: int = DEFAULT_HEARTS_FROM_LEVEL
 var _revive_max: int = DEFAULT_REVIVE_MAX
 var _revive_free_on_fail: bool = DEFAULT_REVIVE_FREE_ON_FAIL != 0
-var _hint_step1_free: bool = DEFAULT_HINT_STEP1_FREE != 0
 var flags_ready: bool = false
 ## Запрос оценки (requestReview) в этой сессии ушёл: Яндекс даёт один. Гостю (ответ NO_AUTH) окна не было — запрос
 ## не потрачен, флаг снимается.
@@ -712,13 +709,6 @@ func revive_free_on_fail() -> bool:
 	return _revive_free_on_fail
 
 
-## Подсказка в две ступени (20.3, флаг hint_step1_free): первое нажатие — бесплатное «посмотри сюда» (число, с которого
-## начать), второе на том же поле — блок на место (минус звезда, бесплатно или за рекламу). false — сразу блок, как до
-## 20.3 (на случай, если бесплатная ступень обесценит подсказки).
-func hint_step1_free() -> bool:
-	return _hint_step1_free
-
-
 ## Один запрос за сессию; запомнится (GameState.review_prompted) по ответу — событие review. true — запрос ушёл.
 func _request_review() -> bool:
 	if not is_available or _bridge == null or _review_requested_this_session:
@@ -779,7 +769,6 @@ static func flag_defaults() -> Dictionary:
 		"hearts_from_level": str(DEFAULT_HEARTS_FROM_LEVEL),
 		"revive_max": str(DEFAULT_REVIVE_MAX),
 		"revive_free_on_fail": str(DEFAULT_REVIVE_FREE_ON_FAIL),
-		"hint_step1_free": str(DEFAULT_HINT_STEP1_FREE),
 	}
 
 
@@ -808,5 +797,4 @@ func _apply_flags(data: Variant) -> void:
 			FLAG_FROM_LEVEL_MIN, FLAG_FROM_LEVEL_MAX)
 	_revive_max = flag_int(flags, "revive_max", DEFAULT_REVIVE_MAX, 0, FLAG_REVIVE_MAX)
 	_revive_free_on_fail = flag_int(flags, "revive_free_on_fail", DEFAULT_REVIVE_FREE_ON_FAIL, 0, 1) != 0
-	_hint_step1_free = flag_int(flags, "hint_step1_free", DEFAULT_HINT_STEP1_FREE, 0, 1) != 0
 	flags_ready = true

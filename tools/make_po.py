@@ -49,9 +49,6 @@ STRINGS = {
     "Подсказка откроется после просмотра рекламы": (
         "Watch the ad to unlock the hint",
         "İpucu için reklamı izle"),
-    # hint_controller.gd: подсказка, ступень 1 «посмотри сюда» (20.3)
-    "У этого числа только одно место": ("This number has only one spot", "Bu sayının tek bir yeri var"),
-    "Начни с этого числа": ("Start with this number", "Bu sayıyla başla"),
     # tutorial_coach.gd: подпись над полем, причины красной подсветки, подсказки обучения
     "Число — это размер блока. Перетащи блок на его число": (
         "The number is the block's size. Drag each block onto its number",

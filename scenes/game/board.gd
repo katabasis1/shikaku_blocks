@@ -27,8 +27,6 @@ const GHOST_GLOW := 28.0
 const MAX_SCALE := 1.35
 ## Блок подсказки, пока ждёт искру и плывёт на место (14.6g): поверх лотка и панелей; на месте — снова 0.
 const FLOAT_Z := 1
-## Нет числа «посмотри сюда» (20.3, looked_cell).
-const NO_LOOK := Vector2i(-1, -1)
 const CELL_SCENE: PackedScene = preload("res://scenes/game/cell.tscn")
 const LINE_FLASH_SCENE: PackedScene = preload("res://scenes/game/line_flash.tscn")
 const WIN_WAVE_SCENE: PackedScene = preload("res://scenes/game/win_wave.tscn")
@@ -57,8 +55,6 @@ var _tints: Dictionary = {}
 var _pinned: Array[Block] = []
 ## Причина тупика (20.2): клетки чисел, подсвеченных сейчас (alarm_numbers).
 var _alarmed: Array[Vector2i] = []
-## Подсказка, ступень 1 (20.3): клетка числа «посмотри сюда»; (-1, -1) — нет.
-var _looked := NO_LOOK
 ## Локальных px поля в логическом px экрана (1 / масштаб поля).
 var _px: float = 1.0
 ## Место, на котором стоит призрак (show_preview), — для пересчёта полей узла Ghost при смене масштаба.
@@ -81,7 +77,6 @@ func setup(data: Dictionary) -> void:
 	_blocks.clear()
 	_pinned.clear()
 	_alarmed.clear()  # гнёзда уже удалены
-	_looked = NO_LOOK
 	clear_preview()
 
 	cols = data.cols
@@ -279,7 +274,6 @@ func global_to_cell_f(global_point: Vector2) -> Vector2:
 ## гаснет (20.2: игрок взял следующий блок).
 func emphasize_area(area: int) -> void:
 	clear_alarm()
-	_looked = NO_LOOK  # «посмотри сюда» (20.3) снимает сам set_emphasis
 	for i in _cells.size():
 		var v := _values[i]
 		if v == 0 or _cells[i] == null:
@@ -321,39 +315,6 @@ func clear_alarm() -> void:
 		if cell != null:
 			cell.clear_alarm()
 	_alarmed.clear()
-
-
-## Подсказка, ступень 1 (20.3, HintController.look): «посмотри сюда» на число в клетке p (Cell.look). Прежнее гаснет;
-## клетка вне поля, без числа или под блоком — ничего (false). Гаснет, когда игрок берёт блок (emphasize_area), блок
-## ложится (place_block), новый уровень (setup) или clear_look.
-func look_at(p: Vector2i) -> bool:
-	clear_look()
-	if p.x < 0 or p.y < 0 or p.x >= cols or p.y >= rows:
-		return false
-	var i := p.y * cols + p.x
-	if _values[i] == 0 or _cells[i] == null or _occupant[i] != null:
-		return false
-	_cells[i].look()
-	_looked = p
-	return true
-
-
-## Снять «посмотри сюда» сразу.
-func clear_look() -> void:
-	if _looked != NO_LOOK:
-		var cell := _cells[_looked.y * cols + _looked.x]
-		if cell != null:
-			cell.clear_look()
-	_looked = NO_LOOK
-
-
-## Клетка числа «посмотри сюда», пока гнездо подсвечено; иначе (-1, -1) (selftest).
-func looked_cell() -> Vector2i:
-	if _looked != NO_LOOK:
-		var cell := _cells[_looked.y * cols + _looked.x]
-		if cell != null and cell.is_looking():
-			return _looked
-	return NO_LOOK
 
 
 ## Числа, подсвеченные как причина тупика сейчас (и ещё не погасшие сами; selftest).
@@ -527,7 +488,6 @@ func snap_preview(r: Rect2i, hop: float, time: float) -> void:
 ## твин (Tray.return_block → new_move_tween), смена уровня удаляет блок (setup).
 func place_block(block: Block, r: Rect2i, float_time := 0.0) -> void:
 	clear_alarm()  # 20.2: поле изменилось — прежняя причина тупика больше не о нём
-	clear_look()  # 20.3: и «посмотри сюда» — тоже
 	reparent_keep_global(block, blocks_root)
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):

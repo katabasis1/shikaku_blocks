@@ -178,13 +178,13 @@ const SAVE_BACKUP := "user://save.cfg.selftest_backup"
 const NO_SAVE_FLAG := "user://selftest_no_save.flag"
 const SETTINGS_BACKUP := "user://settings.cfg.selftest_backup"
 const NO_SETTINGS_FLAG := "user://selftest_no_settings.flag"
-const WATCHDOG_SEC := 270.0  # 14.6f: +~10 с на _test_juice_intro; 14.6g: +~15 с на _test_juice_dead_hint; 14.7: +~5 с;
+const WATCHDOG_SEC := 267.0  # 14.6f: +~10 с на _test_juice_intro; 14.6g: +~15 с на _test_juice_dead_hint; 14.7: +~5 с;
 # 14.8b: +~15 с на _test_effects_logic (4 прохода уровня, на каждом ждём «Далее» ~2,4 с); 14.8c: +~6 с (покой перед
 # сценарием ~1 с, в каждом проходе — ожидание тупика до 0,8 с и линии до 0,5 с); 19.3c: +~10 с на _test_lab (4 уровня
 # до победы, окно победы ~2,7 с, смена языков и раскладок); 19.5c: +~5 с на _test_chapters (переход фона 0,6 с,
 # высоты карты на 1400 уровнях); 19.5d: +~4 с на _test_chapter_card (уход карточки 2,8 с); 19.5e: +~7 с на
 # _test_chapter_levels (4 уровня с механикой до победы подсказками, run_level на 1000 уровнях в _test_levels);
-# 16.1: +~5 с на _test_analytics (уровень 12 и задача дня до победы подсказками); 20.3: +~2 с на _test_hint_steps
+# 16.1: +~5 с на _test_analytics (уровень 12 и задача дня до победы подсказками)
 const LOGIC_LEVEL := 12  # 14.8b: уровень сценария «эффекты и логика» (с чистого прогресса)
 const LOGIC_FREEZE_SEC := 600.0  # 14.8b: hit-stop «на весь уровень» — эффекты заморожены
 ## Режимы сценария 14.8b (индексы — в _test_effects_logic).
@@ -204,8 +204,6 @@ var _sound_log: Array = []  # Audio.requested (15.6): [звук, высота, �
 ## Сколько раз в сценарии 14.8b должен прозвучать Audio.ERROR (20.1a): 1 — ошибочный блок дождался трещины на поле;
 ## 0 — проба с нажатием на лоток вернула его раньше (flush_mistake до 0,45 с), звука ошибки нет.
 var _logic_error_sounds: int = 1
-## Сколько раз там же — Audio.HINT (20.3): 2 — «посмотри сюда» и блок (флаг hint_step1_free), 1 — сразу блок.
-var _logic_hint_sounds: int = 1
 var _vib_log: Array = []  # Audio.vibration_requested (15.4): рисунки вибрации
 ## 14.8c: нажатия проб ввода — настоящими событиями (Viewport.push_input); false — в покое они не дошли, в сценарии
 ## остаются проверки логики (can_undo, can_request) и Control поверх (см. _test_effects_logic).
@@ -1165,8 +1163,7 @@ func _test_yandex_features() -> void:
 	_check(defaults == {"interstitial_from_level": str(YSDK.DEFAULT_INTERSTITIAL_FROM_LEVEL),
 			"interstitial_interval_ms": str(YSDK.DEFAULT_INTERSTITIAL_INTERVAL_MS),
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
-			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1",
-			"hint_step1_free": "1"},
+			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1"},
 			"флаги по умолчанию: %s" % str(defaults))
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK._free_hints,
 			YSDK.flags_ready]
@@ -1207,17 +1204,6 @@ func _test_yandex_features() -> void:
 	_check(YSDK.hearts() == YSDK.DEFAULT_HEARTS and YSDK.hearts_from_level() == YSDK.DEFAULT_HEARTS_FROM_LEVEL
 			and YSDK.revive_max() == YSDK.DEFAULT_REVIVE_MAX and YSDK.revive_free_on_fail(),
 			"флаги сердец без ответа — не по умолчанию")
-	# Подсказка в две ступени (20.3): hint_step1_free — только 0 / 1; мусор — по умолчанию (1), вне пределов — край.
-	var step1 := []
-	for v: Variant in ["0", "1", " 0 ", "7", "-2", "abc", null]:
-		if v == null:
-			YSDK._handle_event("flags", null)
-		else:
-			YSDK._handle_event("flags", {"hint_step1_free": v})
-		step1.append(int(YSDK.hint_step1_free()))
-	_check(step1 == [0, 1, 0, 1, 0, 1, 1] and YSDK.DEFAULT_HINT_STEP1_FREE == 1,
-			"флаг hint_step1_free из «0», «1», « 0 », «7», «-2», «abc», без ответа: %s (ждали [0, 1, 0, 1, 0, 1, 1])"
-			% str(step1))
 	YSDK.interstitial_from_level = saved_flags[0]
 	YSDK.interstitial_interval_ms = saved_flags[1]
 	YSDK._free_hints = saved_flags[2]
@@ -1692,8 +1678,7 @@ func _check_level_sounds(tag: String, stars: int) -> void:
 		bad.append("ударов %d, а нот %d + линий %d + побед %d (у каждого удара — ровно одно)" % [places, notes, lines,
 				wins])
 	# 20.1a: отмены нет — Audio.UNDO в игре не звучит; ошибка — Audio.ERROR, если блок дождался трещины.
-	# 20.3: подсказка в две ступени — перелив и у «посмотри сюда», и у блока.
-	var expect := {Audio.ERROR: _logic_error_sounds, Audio.MISS: 0, Audio.HINT: _logic_hint_sounds, Audio.UNDO: 0, Audio.WIN: 1,
+	var expect := {Audio.ERROR: _logic_error_sounds, Audio.MISS: 0, Audio.HINT: 1, Audio.UNDO: 0, Audio.WIN: 1,
 			Audio.JINGLE: 1, Audio.STAR: stars}
 	for sound: StringName in expect:
 		if int(count.get(sound, 0)) != int(expect[sound]):
@@ -3088,7 +3073,6 @@ func _test_game() -> void:
 	await _test_juice_win(game)
 	await _test_juice_intro(game)
 	await _test_juice_dead_hint(game)
-	await _test_hint_steps(game)
 	await _test_quality(game)
 	_test_effects_off(game)
 	await _test_effects_logic(game)
@@ -4261,7 +4245,6 @@ func _test_juice_dead_hint(game: Game) -> void:
 
 const DEAD_AT := 0.45  # Game._on_mistake: предупреждение тупика — через 0,45 с после хода (блок уже лёг)
 const DEAD_LEVELS: Array[int] = [12, 15, 18, 21, 24, 27, 30, 35, 40]
-const HINT_STEP_LEVEL := 12  # 20.3: уровень сценария «подсказка в две ступени» (без механик, с сердцами)
 
 
 ## Ошибка (20.1a) по шагам: свой тупиковый ход — сердце гаснет в кадр хода, через DEAD_AT поле темнеет (слои, не
@@ -4376,195 +4359,6 @@ func _dead_end_run(game: Game, rm: bool) -> void:
 			and board.check_rect(r) and game.moves.size() == moves0,
 			"%s: после возврата трещина %.2f, блок не в гнезде %d или место занято" % [tag, b.cracked(), slot])
 	await get_tree().create_timer(Block.cfg().return_time + 0.15).timeout
-
-
-## Подсказка в две ступени (20.3, HintController.look) на уровне HINT_STEP_LEVEL, обычном и «Меньше движения»:
-## ступень 1 — «посмотри сюда» на число с наименьшим числом мест (ShikakuSolver.places сверены с перебором), подпись
-## «Начни с этого числа» / «У этого числа только одно место», без хода, звезды и рекламы, цель hint "look"; гнездо —
-## магнит и подпрыгивает (в «Меньше движения» — без прыжков) и само не гаснет; ступень 2 — блок этого числа, цель
-## "free"; новое поле — снова ступень 1; взял блок — подсветка гаснет, но следующее нажатие на том же поле — блок
-## того числа; флаг hint_step1_free = 0 — сразу блок; победа — ступени 1 в итогах (look), подсказки — только блоки.
-func _test_hint_steps(game: Game) -> void:
-	_section("Подсказка в две ступени (20.3)")
-	var was_flag := YSDK._hint_step1_free
-	var was_motion := GameState.reduce_motion
-	var board := game.board
-	var hints := game.hints
-	var places_checked := 0
-	var captions := {}
-	for rm in [false, true]:
-		var tag := "две ступени%s" % (", «Меньше движения»" if rm else "")
-		YSDK._hint_step1_free = true
-		GameState.set_reduce_motion(rm)
-		GameState.reset_progress()
-		game.start_level(HINT_STEP_LEVEL)
-		game.coach.hearts_lesson = -1.0  # урок сердец (20.1d) сам показал бы сообщение
-		await _frames(1)
-		var key := Analytics.run_key
-		_check(hints.next_is_look() and not hints.needs_ad() and board.looked_cell() == Board.NO_LOOK
-				and hints.looks == 0 and hints.used == 0,
-				"%s: в начале уровня не ступень 1 (next_is_look %s, needs_ad %s, подсвечено %s)" % [tag,
-				hints.next_is_look(), hints.needs_ad(), str(board.looked_cell())])
-		# Выбор числа: places — перебором; наименьшее число мест (не меньше 1).
-		var s := game.solve(game.placed_rects(), game.remaining_pieces())
-		if not _check(s.status == ShikakuSolver.SOLVED, "%s: решатель не решил уровень %d" % [tag, HINT_STEP_LEVEL]):
-			continue
-		var mism := _places_mismatch(game, s)
-		_check(mism.is_empty(), "%s: ShikakuSolver.places — %s" % [tag, mism])
-		places_checked += s.places.size()
-		var want := HintController.look_target(s)
-		var fewest := 1 << 30
-		for q: Vector2i in s.places:
-			if int(s.places[q]) >= 1:
-				fewest = mini(fewest, int(s.places[q]))
-		_check(want != Board.NO_LOOK and int(s.places.get(want, 0)) == fewest,
-				"%s: look_target %s — мест %d, а у самого тесного числа %d" % [tag, str(want),
-				int(s.places.get(want, 0)), fewest])
-		# Ступень 1.
-		var hint0 := Analytics.count("hint")
-		hints.request()
-		var p := board.looked_cell()
-		_check(p == want and game.moves.size() == 0 and hints.used == 0 and hints.looks == 1
-				and not hints.next_is_look() and not game.hint_button.disabled,
-				"%s: ступень 1 — подсвечено %s (ждали %s), ходов %d, подсказок %d, ступеней 1 %d" % [tag, str(p),
-				str(want), game.moves.size(), hints.used, hints.looks])
-		var caption := tr("У этого числа только одно место") if fewest == 1 else tr("Начни с этого числа")
-		captions[caption] = true
-		_check(game.toast.is_shown() and game.toast.shown_text().replace("\n", " ") == caption,
-				"%s: подпись «%s» (ждали «%s»)" % [tag, game.toast.shown_text().replace("\n", " "), caption])
-		_check(Analytics.count("hint") == hint0 + 1 and _goal_params("hint") == {"hint": {key: "look"}},
-				"%s: цель ступени 1 — %s (ждали hint look)" % [tag, str(Analytics.last("hint"))])
-		if p == Board.NO_LOOK:
-			continue
-		var cell: Cell = board._cells[p.y * board.cols + p.x]
-		var hopped := false
-		var max_scale := 0.0
-		var t0 := Time.get_ticks_msec()
-		while Time.get_ticks_msec() < t0 + 600:
-			await get_tree().process_frame
-			hopped = hopped or cell.is_hopping()
-			max_scale = maxf(max_scale, cell.badge.scale.x)
-		_check(board.looked_cell() == p and cell._emphasis == Cell.EMPHASIS_MATCH,
-				"%s: «посмотри сюда» погасло само за 0,6 с" % tag)
-		if rm:
-			_check(not hopped and max_scale <= Cell.MAGNET_SCALE + 0.001,
-					"%s: гнездо прыгает (×%.3f)" % [tag, max_scale])
-		else:
-			_check(hopped and max_scale > Cell.MAGNET_SCALE * 1.05,
-					"%s: гнездо не подпрыгнуло за 0,6 с (×%.3f, прыжок %s)" % [tag, max_scale, hopped])
-		# Ступень 2: блок того самого числа.
-		hints.request()
-		var placed := game.moves.size() == 1 and hints.used == 1 and hints.looks == 1
-		var r1 := Rect2i()
-		if placed:
-			r1 = game.moves.back().rect
-		_check(placed and r1.has_point(p) and board.looked_cell() == Board.NO_LOOK
-				and Analytics.count("hint") == hint0 + 2 and _goal_params("hint") == {"hint": {key: "free"}},
-				"%s: ступень 2 — ходов %d, подсказок %d, блок %s (ждали на числе %s), подсвечено %s, цель %s" % [tag,
-				game.moves.size(), hints.used, str(r1) if placed else "—", str(p),
-				str(board.looked_cell()), str(Analytics.last("hint"))])
-		# Новое поле — снова ступень 1; places — перебором и на нём.
-		_check(hints.next_is_look(), "%s: после блока подсказки следующее нажатие — не ступень 1" % tag)
-		s = game.solve(game.placed_rects(), game.remaining_pieces())
-		mism = _places_mismatch(game, s)
-		_check(mism.is_empty(), "%s: ShikakuSolver.places после хода — %s" % [tag, mism])
-		places_checked += s.places.size()
-		hints.request()
-		var p2 := board.looked_cell()
-		_check(p2 == HintController.look_target(s) and p2 != Board.NO_LOOK and hints.looks == 2 and hints.used == 1
-				and game.moves.size() == 1, "%s: на новом поле — подсвечено %s (ждали %s), ступеней 1 %d, подсказок %d"
-				% [tag, str(p2), str(HintController.look_target(s)), hints.looks, hints.used])
-		# Взял блок — подсветка гаснет; следующее нажатие на том же поле — уже блок того числа.
-		board.emphasize_area(2)
-		_check(board.looked_cell() == Board.NO_LOOK and not cell.is_looking(),
-				"%s: игрок взял блок, а «посмотри сюда» горит (%s)" % [tag, str(board.looked_cell())])
-		board.clear_emphasis()
-		_check(not hints.next_is_look(), "%s: поле не менялось, а следующее нажатие — снова ступень 1" % tag)
-		hints.request()
-		var r2 := Rect2i()
-		if game.moves.size() == 2:
-			r2 = game.moves.back().rect
-		_check(game.moves.size() == 2 and hints.used == 2 and hints.looks == 2 and r2.has_point(p2),
-				"%s: после погасшей подсветки — ходов %d, подсказок %d, блок %s (ждали на числе %s)" % [tag,
-				game.moves.size(), hints.used, str(r2), str(p2)])
-		# Флаг hint_step1_free = 0 — сразу блок, как до 20.3.
-		YSDK._hint_step1_free = false
-		_check(not hints.next_is_look(), "%s: флаг 0, а следующее нажатие — ступень 1" % tag)
-		hints.request()
-		_check(game.moves.size() == 3 and hints.used == 3 and hints.looks == 2 and board.looked_cell() == Board.NO_LOOK,
-				"%s: флаг 0 — ходов %d, подсказок %d, ступеней 1 %d (ждали сразу блок)" % [tag, game.moves.size(),
-				hints.used, hints.looks])
-		YSDK._hint_step1_free = true
-		# Победа: ступени 1 — в итогах (look), подсказки и звёзды — только по блокам.
-		if _solve_with_hints(game, HINT_STEP_LEVEL):
-			var info: Dictionary = _goal_params("level_win").get("level_win", {}).get(key, {})
-			_check(int(info.get("look", -1)) == 2 and int(info.get("hint", -1)) == hints.used
-					and int(info.get("stars", -1)) == GameState.get_stars(HINT_STEP_LEVEL),
-					"%s: итоги победы %s (ждали look 2, hint %d)" % [tag, str(info), hints.used])
-	YSDK._hint_step1_free = was_flag
-	GameState.set_reduce_motion(was_motion)
-	GameState.reset_progress()
-	var said: Array[String] = []
-	for c: String in captions:
-		said.append("«%s»" % c)
-	print("  ступень 1 — число с наименьшим числом мест (places: %d чисел сверены перебором), %s, без хода, звезды"
-			% [places_checked, ", ".join(said)] + " и рекламы, цель hint look; ступень 2 — блок этого числа; новое поле — снова"
-			+ " ступень 1; взял блок — гаснет; флаг 0 — сразу блок; «Меньше движения» — без прыжков; look в итогах победы")
-
-
-## ShikakuSolver.places (20.3) перебором на уровне без механик: у каждого непокрытого числа — прямоугольники его площади
-## из оставшихся форм (в любом повороте), на свободных клетках и без чужих чисел. "" — совпало, иначе первое расхождение.
-func _places_mismatch(game: Game, s: ShikakuSolver) -> String:
-	var data: Dictionary = game.level_data
-	var rules := ShikakuSolver.rules_of(data)
-	if not (rules.get("blocked", []) as Array).is_empty() or not (rules.get("tints", {}) as Dictionary).is_empty():
-		return "уровень %d с механикой — перебор только для обычных" % game.level
-	var cols := int(data.cols)
-	var rows := int(data.rows)
-	var busy := {}
-	for r: Rect2i in game.placed_rects():
-		for y in range(r.position.y, r.end.y):
-			for x in range(r.position.x, r.end.x):
-				busy[Vector2i(x, y)] = true
-	var nums := {}
-	for n in data.numbers:
-		nums[n.pos] = int(n.value)
-	var keys := {}
-	for d: Vector2i in game.remaining_pieces():
-		keys[ShikakuSolver.shape_key(d)] = true
-	var open := 0
-	for p: Vector2i in nums:
-		var v: int = nums[p]
-		if busy.has(p):
-			if s.places.has(p):
-				return "накрытое число %d в %s среди places" % [v, str(p)]
-			continue
-		if v == ShikakuSolver.ANY:
-			return "число «?» в %s — перебор только для обычных" % str(p)
-		open += 1
-		var count := 0
-		for w in range(1, v + 1):
-			if v % w != 0:
-				continue
-			@warning_ignore("integer_division")
-			var h := v / w
-			if w > cols or h > rows or not keys.has(ShikakuSolver.shape_key(Vector2i(w, h))):
-				continue
-			for y0 in range(maxi(0, p.y - h + 1), mini(p.y, rows - h) + 1):
-				for x0 in range(maxi(0, p.x - w + 1), mini(p.x, cols - w) + 1):
-					var ok := true
-					for y in range(y0, y0 + h):
-						for x in range(x0, x0 + w):
-							var c := Vector2i(x, y)
-							if busy.has(c) or (c != p and nums.has(c)):
-								ok = false
-					if ok:
-						count += 1
-		if int(s.places.get(p, -1)) != count:
-			return "число %d в %s: мест %d, перебором %d" % [v, str(p), int(s.places.get(p, -1)), count]
-	if s.places.size() != open:
-		return "в places %d чисел, непокрытых %d" % [s.places.size(), open]
-	return ""
 
 
 ## Причина тупика (20.2) по шагам: свой тупиковый ход, после которого числу негде встать (ShikakuSolver.dead), —
@@ -7329,25 +7123,11 @@ func _play_logic_level(game: Game, tag: String, frozen: bool, info: Dictionary) 
 	_check(game.moves.size() == 1 and not game.has_mistake(), "%s: ход сразу после старта не засчитан (ходов %d)" % [tag,
 			game.moves.size()])
 	_probe_input(game, tag, "ход сразу после старта", info, true)
-	# 2. Подсказка (20.3 — в две ступени): первое нажатие — «посмотри сюда» без хода, второе — блок этого числа.
-	_logic_hint_sounds = 1
-	var look := Board.NO_LOOK
-	if YSDK.hint_step1_free():
-		_logic_hint_sounds = 2
-		game.hints.request()
-		look = board.looked_cell()
-		if _check(look != Board.NO_LOOK and game.moves.size() == 1 and game.hints.used == 0 and game.hints.looks == 1,
-				"%s: ступень 1 подсказки — не «посмотри сюда» (подсвечено %s, ходов %d, подсказок %d, ступеней 1 %d)"
-				% [tag, str(look), game.moves.size(), game.hints.used, game.hints.looks]):
-			path.append("смотри " + str(look))
-		_probe_input(game, tag, "подсказка, ступень 1", info, true)
+	# 2. Подсказка.
 	game.hints.request()
 	if _check(game.moves.size() == 2 and game.hints.used == 1, "%s: подсказка не поставила блок (ходов %d, подсказок %d)"
 			% [tag, game.moves.size(), game.hints.used]):
-		var hr: Rect2i = game.moves.back().rect
-		_check(look == Board.NO_LOOK or hr.has_point(look), "%s: ступень 2 поставила блок %s, а смотрели на число %s"
-				% [tag, str(hr), str(look)])
-		path.append("подсказка " + str(hr))
+		path.append("подсказка " + str(game.moves.back().rect))
 	_probe_input(game, tag, "подсказка", info, true)
 	# 3. Ошибка (20.1a): тупиковый ход не засчитан, сердце сгорело; блок возвращается в гнездо (здесь — сразу,
 	# как от нажатия на лоток: при hit-stop на весь уровень таймер возврата не ждём).
@@ -7675,8 +7455,6 @@ func _alive_effects(game: Game) -> Array[String]:
 		res.append("искра подсказки")
 	if game.board.dimmed() > 0.0:
 		res.append("поле темнеет")
-	if game.board.looked_cell() != Board.NO_LOOK:
-		res.append("«посмотри сюда»")
 	if game.win_backdrop.visible:
 		res.append("лучи")
 	if game.win_backdrop.confetti.is_active():
