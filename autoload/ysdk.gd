@@ -262,6 +262,8 @@ var auth_known: bool = false
 
 var _bridge = null  # JavaScriptObject window.GodotYSDK (только в вебе)
 var _cloud_ready: bool = false
+## Облако ответило: данные (cloud) или ошибка (cloud_failed) — cloud_pending, первый запуск (20.6).
+var _cloud_answered: bool = false
 var _loading_ready_wanted: bool = false
 var _loading_ready_sent: bool = false
 var _gameplay_wanted: bool = false
@@ -350,6 +352,12 @@ func loading_ready() -> void:
 	if is_available and not _loading_ready_sent:
 		_loading_ready_sent = true
 		_bridge.loadingReady()
+
+
+## Облачное сохранение ещё впереди (20.6): SDK грузится или SDK готов, а облако не ответило ни данными, ни ошибкой.
+## Вне Яндекс Игр и при сбое SDK — false. Меню первого запуска ждёт облако, прежде чем решить, новый ли игрок.
+func cloud_pending() -> bool:
+	return sdk_pending or (is_available and not _cloud_answered)
 
 
 ## Начался активный игровой процесс (GameplayAPI.start).
@@ -513,6 +521,7 @@ func _handle_event(event_name: String, data: Variant) -> void:
 			review_availability_changed.emit()  # заглушка «Оценить игру» (отладочная сборка) ждала конца загрузки
 		"cloud":
 			_cloud_ready = true
+			_cloud_answered = true
 			var cloud: Dictionary = data if data is Dictionary else {}
 			# merge сам сохранит и отправит в облако, если облако было впереди.
 			# Если впереди локальный прогресс — отправляем его.
@@ -522,6 +531,7 @@ func _handle_event(event_name: String, data: Variant) -> void:
 				_resubmit_after_cloud = false
 				submit_scores()
 		"cloud_failed":
+			_cloud_answered = true
 			push_warning("YSDK: облачные сохранения недоступны (%s)" % str(data))
 			# Вошёл, а облако не прочиталось: очки и серию в таблицы всё равно отправляем (местные).
 			if _resubmit_after_cloud:

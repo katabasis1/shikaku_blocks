@@ -244,6 +244,7 @@ func _run() -> void:
 	await _test_settings_panel()
 	await _test_audio()
 	await _test_menu()
+	await _test_first_launch()
 	await _test_level_map()
 	await _test_chapters()
 	await _test_chapter_card()
@@ -2351,6 +2352,80 @@ func _test_menu() -> void:
 	await _frames(1)
 	GameState.reset_progress()
 	print("  логотип 4×3 без надписей по центру, двойка парит и садится по касанию, «ИГРАТЬ» с уровнем, «ЗАДАЧА ДНЯ» с живой серией, «УРОВНИ», верхний ряд и колонна в портрете, высоком портрете и альбоме, ru / en / tr")
+
+
+## Первый запуск (20.6, PLAN 20.6): прогресс — пройденный уровень или задача дня (навык обучения — нет); облако
+## ждём, только пока SDK грузится или не ответил; меню не первой сценой запуска (ребёнок selftest) — обычное, даже
+## без прогресса; меню первого запуска скрыто, пока ждёт облако, и проявляется, если прогресс пришёл (уход в
+## уровень 1 сменил бы сцену selftest — его смотрят руками, чек-лист 20.7).
+func _test_first_launch() -> void:
+	_section("Первый запуск (20.6)")
+	GameState.reset_progress()
+	_check(not GameState.has_progress(), "чистый прогресс считается прогрессом")
+	GameState.learn(Tutorial.DRAG)
+	_check(not GameState.has_progress(), "навык обучения без пройденного уровня считается прогрессом")
+	GameState.complete_level(1, 3, 300)
+	_check(GameState.has_progress(), "уровень 1 пройден, а прогресса нет")
+	GameState.reset_progress()
+	GameState.complete_daily(DailyChallenge.current_date_key(), 3, 300)
+	_check(GameState.has_progress(), "задача дня пройдена, а прогресса нет")
+	GameState.reset_progress()
+
+	var saved_sdk := [YSDK.sdk_pending, YSDK.is_available, YSDK._cloud_answered]
+	YSDK.sdk_pending = false
+	YSDK.is_available = false
+	YSDK._cloud_answered = false
+	_check(not YSDK.cloud_pending(), "вне Яндекс Игр первый запуск ждёт облако")
+	YSDK.sdk_pending = true
+	_check(YSDK.cloud_pending(), "SDK грузится, а облако не ждём")
+	YSDK.sdk_pending = false
+	YSDK.is_available = true
+	_check(YSDK.cloud_pending(), "SDK готов, облако не ответило, а его не ждём")
+	YSDK._cloud_answered = true
+	_check(not YSDK.cloud_pending(), "облако ответило, а первый запуск всё ждёт")
+	YSDK.is_available = false
+
+	# Меню ребёнком selftest — не первая сцена запуска: обычное и без прогресса, сцена та же.
+	var menu_ps := load(MENU_SCENE) as PackedScene
+	if not _check(menu_ps != null, "меню не загружается"):
+		YSDK.sdk_pending = saved_sdk[0]
+		YSDK.is_available = saved_sdk[1]
+		YSDK._cloud_answered = saved_sdk[2]
+		return
+	var menu = menu_ps.instantiate()  # без типа: у меню нет class_name
+	add_child(menu)
+	await _frames(2)
+	var shown := true
+	for n: Control in menu.ui_nodes():
+		shown = shown and n.visible
+	_check(shown and not menu.launching, "меню не первой сценой запуска ушло в первый запуск (скрыто)")
+	_check(get_tree().current_scene == self and not Transition.is_busy(), "меню не первой сценой сменило сцену")
+
+	# Первый запуск, облако ещё не ответило: меню скрыто и ждёт; облако принесло прогресс — меню проявляется.
+	# Прогресс — сразу, до ожидания: решают после него, и даже долгий кадр (больше FIRST_LAUNCH_CLOUD_WAIT_MS) не
+	# уведёт selftest в уровень.
+	GameState.complete_level(1, 3, 300)  # будто облако сольёт прогресс с другого устройства
+	YSDK.sdk_pending = true
+	menu._first_launch()
+	await _frames(2)
+	var hidden := true
+	for n: Control in menu.ui_nodes():
+		hidden = hidden and not n.visible
+	_check(menu.launching and hidden, "первый запуск: меню видно, пока ждём облако")
+	YSDK.sdk_pending = false
+	YSDK._cloud_answered = true
+	await _frames(2)
+	shown = true
+	for n: Control in menu.ui_nodes():
+		shown = shown and n.visible
+	_check(not menu.launching and shown, "облако принесло прогресс, а меню не показалось")
+	_check(get_tree().current_scene == self and not Transition.is_busy(), "прогресс из облака, а сцена сменилась")
+	menu.queue_free()
+	await _frames(1)
+	YSDK.sdk_pending = saved_sdk[0]
+	YSDK.is_available = saved_sdk[1]
+	YSDK._cloud_answered = saved_sdk[2]
+	GameState.reset_progress()
 
 
 ## Карта уровней 18.2 (STYLE 11.2): кружки на волне снизу вверх и находятся касанием, пройденные / текущий /

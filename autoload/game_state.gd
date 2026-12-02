@@ -206,6 +206,14 @@ func get_stars(for_level: int) -> int:
 	return int(level_stars.get(for_level, 0))
 
 
+## Есть ли прогресс (20.6, PLAN 20.6): пройден хоть один уровень или задача дня (очки сохранений до v3 — тоже).
+## Нет — новый игрок: первый экран запуска — уровень 1, а не меню (Menu). Навыки обучения не в счёт: кто ушёл
+## посреди уровня 1, снова начнёт с него. После сброса прогресса в настройках — тоже снова нет.
+func has_progress() -> bool:
+	return level > 1 or not level_stars.is_empty() or not level_best.is_empty() or legacy_score > 0 \
+			or not daily_last_date.is_empty()
+
+
 ## Обучение пройдено: открыт уровень после последнего обучающего (Tutorial.LEVELS). После сброса прогресса — снова нет.
 func tutorial_done() -> bool:
 	return level > Tutorial.LEVELS

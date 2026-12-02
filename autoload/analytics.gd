@@ -105,7 +105,8 @@ static func level_key(n: int) -> String:
 	return "L%04d" % n
 
 
-## Игра загрузилась (меню на экране, YSDK.loading_ready): цель game_ready один раз за запуск, boot — сколько
+## Игра загрузилась (меню на экране или, в первый запуск нового игрока, уровень — 20.6; YSDK.loading_ready): цель
+## game_ready один раз за запуск, boot — сколько
 ## секунд от старта движка (от открытия страницы — load_done из оболочки).
 func game_ready() -> void:
 	if _ready_sent:

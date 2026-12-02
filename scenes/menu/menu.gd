@@ -8,6 +8,13 @@ extends Control
 ## (открывает scenes/ui/settings_panel.tscn), в левом — кубок (экран лидеров, 18.3). Названия игры и подписи
 ## внизу нет. В отладочной сборке (OS.is_debug_build: редактор, экспорт «с отладкой») под «УРОВНЯМИ» — ещё светлая
 ## таблетка «ЛАБОРАТОРИЯ» (экран механик-кандидатов 19.3, scenes/lab; создаётся в коде, у игроков её нет).
+##
+## Первый запуск (20.6, PLAN 20.6): меню — первая сцена (run/main_scene), но игрок без прогресса
+## (GameState.has_progress) его не видит — сразу уровень 1 (Transition.change_scene_now); меню — через паузу или со
+## следующего запуска. Решает только меню — первая сцена запуска (_claim_launch): то, куда пришли шторкой, и меню,
+## которое selftest создаёт своим ребёнком, обычные. В Яндекс Играх сначала ждём облачное сохранение
+## (YSDK.cloud_pending, не дольше FIRST_LAUNCH_CLOUD_WAIT_MS; экран пока пуст — один фон): на новом устройстве
+## прогресс бывает только в облаке. Пришёл — показываем меню как обычно.
 
 const GAME_SCENE := "res://scenes/game/game.tscn"
 const MAP_SCENE := "res://scenes/map/level_map.tscn"
@@ -17,6 +24,12 @@ const LAB_RECT := Rect2(200.0, 1154.0, 320.0, 84.0)
 const LAB_FONT := 34
 ## Счёт в верхнем ряду — размер шрифта (у шапки игры 38: здесь он один в ряду).
 const SCORE_SIZE := 44
+## Первый запуск (20.6): сколько ждать ответа облака, мс, и за сколько проявить меню, если прогресс пришёл, с.
+const FIRST_LAUNCH_CLOUD_WAIT_MS := 1500
+const FIRST_LAUNCH_REVEAL := 0.25
+
+## Первая сцена этого запуска уже была (решение о первом запуске — один раз за запуск).
+static var _launch_checked := false
 
 @onready var content: Control = $Content
 @onready var logo: MenuLogo = %Logo
@@ -34,6 +47,8 @@ const SCORE_SIZE := 44
 var star_shadow: TexShadow
 ## «ЛАБОРАТОРИЯ» (19.3b); null — сборка не отладочная.
 var lab_button: PillButton = null
+## Идёт первый запуск (20.6): меню скрыто, ждём облако, потом уровень 1 или меню.
+var launching := false
 
 
 func _ready() -> void:
@@ -55,17 +70,67 @@ func _ready() -> void:
 	GameState.progress_changed.connect(_refresh)
 	_refresh()
 	anim.play(&"idle")
-	# Меню на экране — игра загружена (Яндекс: LoadingAPI.ready; Метрика: game_ready один раз за запуск, 16.1).
+	if _claim_launch() and not GameState.has_progress():
+		_first_launch()
+		return
+	_announce_ready()
+
+
+## Меню на экране — игра загружена (Яндекс: LoadingAPI.ready; Метрика: game_ready один раз за запуск, 16.1).
+## Первый запуск, ушедший в уровень (20.6), зовёт то же из Game.
+func _announce_ready() -> void:
 	YSDK.loading_ready()
 	Analytics.game_ready()
+
+
+## Меню — первая сцена этого запуска (20.6)? true — один раз за запуск: сцена запуска текущая (selftest создаёт меню
+## своим ребёнком) и пришла не шторкой (сцены меняет только Transition).
+func _claim_launch() -> bool:
+	var first := not _launch_checked and get_tree().current_scene == self and not Transition.is_busy()
+	_launch_checked = true
+	return first
+
+
+## Первый запуск без прогресса (20.6): меню скрыто, ждём облако (не дольше FIRST_LAUNCH_CLOUD_WAIT_MS). Прогресса
+## всё нет — сразу уровень (Game начнёт GameState.level = 1); пришёл из облака — проявляем меню.
+func _first_launch() -> void:
+	launching = true
+	set_ui_visible(false)
+	var t0 := Time.get_ticks_msec()
+	while YSDK.cloud_pending() and Time.get_ticks_msec() - t0 < FIRST_LAUNCH_CLOUD_WAIT_MS:
+		await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	if not GameState.has_progress():
+		Transition.change_scene_now(GAME_SCENE)
+		return
+	launching = false
+	set_ui_visible(true)
+	for n in ui_nodes():
+		n.modulate.a = 0.0
+		create_tween().tween_property(n, "modulate:a", 1.0, FIRST_LAUNCH_REVEAL)
+	_announce_ready()
+
+
+## Всё меню поверх фона: колонна, счёт, шестерёнка, кубок (первый запуск их прячет, 20.6).
+func ui_nodes() -> Array[Control]:
+	return [content, score_row, settings_button, leaders_button]
+
+
+func set_ui_visible(on: bool) -> void:
+	for n in ui_nodes():
+		n.visible = on
 
 
 func _on_resized() -> void:
 	GameLayout.last_landscape = GameLayout.pick(size, GameLayout.last_landscape)
 
 
-## Enter — «Играть» (клавиша по месту, Desktop.key_pressed). Открытые настройки ловят ввод сами.
+## Enter — «Играть» (клавиша по месту, Desktop.key_pressed). Открытые настройки ловят ввод сами; в первый запуск
+## (20.6) меню скрыто — Enter не действует.
 func _unhandled_input(event: InputEvent) -> void:
+	if launching:
+		return
 	if Desktop.key_pressed(event, KEY_ENTER) or Desktop.key_pressed(event, KEY_KP_ENTER):
 		get_viewport().set_input_as_handled()
 		_on_play_pressed()

@@ -164,6 +164,10 @@ func _ready() -> void:
 	add_child(chapter_card)
 	move_child(chapter_card, drag_layer.get_index())
 	apply_layout(size)
+	# Первый запуск нового игрока (20.6) приходит сюда мимо меню: игра загружена — LoadingAPI.ready и game_ready
+	# (Метрика, один раз за запуск). После меню оба уже отправлены, повтор ничего не делает.
+	YSDK.loading_ready()
+	Analytics.game_ready()
 	# Одноразовые запросы меню и карты уровней (18.1, 18.2): ежедневная задача или уровень с карты.
 	var open_daily := GameState.daily_requested
 	var open_level := GameState.requested_level
