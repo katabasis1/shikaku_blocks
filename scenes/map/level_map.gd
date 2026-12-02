@@ -54,8 +54,10 @@ func focus_current() -> void:
 
 
 ## Тема фона — глава уровня посреди экрана (19.5c): прокрутили в другую главу — фон плавно меняется.
+## Полоса — по значению прокрутки, а не по position карты: ScrollContainer переставляет карту только в конце кадра
+## (selftest 02.12: при входе фон был темы главы 2, после прокрутки к верху — главы 1).
 func update_theme(animate: bool) -> void:
-	var band := path.view_band()
+	var band := path.view_band(scroll.get_v_scroll_bar().value)
 	background.set_chapter_theme(Chapters.theme_of(path.level_near((band.x + band.y) * 0.5)), animate)
 
 

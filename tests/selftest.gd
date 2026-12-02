@@ -4125,13 +4125,17 @@ func _breath_run(game: Game) -> void:
 	_check(not tray.is_breathing() and _tray_at_rest(tray).is_empty() and tray.idle_time < cfg.idle_after,
 			"дыхание после касания не погасло: " + _tray_at_rest(tray))
 
-	# Блок держат (нажат в гнезде) — простой не копится, лоток не дышит.
+	# Блок держат (нажат в гнезде) — простой не копится, лоток не дышит. Точка нажатия — где курсор сейчас: со
+	# старой точкой любое движение настоящей мыши над окном начинает перетаскивание, и блок остаётся «в руке»
+	# (selftest 02.12: «дыхание не запрещено:» с пустым списком). После — cancel: и нажатие, и перетаскивание, если
+	# мышь всё же сдвинули, — блок в гнездо.
 	tray.idle_time = cfg.idle_after
+	game.drag._press_pos = game.drag._pointer()
 	game.drag._press_slot = used[0]
 	await get_tree().create_timer(cfg.idle_rise * 0.5).timeout
 	_check(not tray.is_breathing() and is_zero_approx(tray.idle_time), "дыхание, пока блок держат: сила %.2f, простой %.2f с" % [
 			tray.breath_level(used[0]), tray.idle_time])
-	game.drag._press_slot = -1
+	game.drag.cancel()
 	# Пауза, тупик, окно победы, «Далее», рука-обучение — дышать нельзя.
 	var states := ""
 	game.paused = true
@@ -4153,9 +4157,41 @@ func _breath_run(game: Game) -> void:
 	game.tutorial_hand.visible = true
 	states += "" if not game._can_breathe() else " рука;"
 	game.tutorial_hand.visible = false
-	_check(states.is_empty() and game._can_breathe(), "дыхание не запрещено:" + states)
+	_check(states.is_empty(), "дыхание не запрещено:" + states)
+	var blockers := _breath_blockers(game)
+	_check(blockers.is_empty(), "дыхание: после проверок лотку дышать нельзя —" + blockers)
 	print("  дыхание: ±%.4f со сдвигом фаз %.4f, гаснет от касания, стоит в руке, на паузе, в тупике и в окне" % [
 			dev[used[0]], phase_gap])
+
+
+## Почему лотку сейчас нельзя дышать (Game._can_breathe) — для сообщения об ошибке; "" — можно.
+func _breath_blockers(game: Game) -> String:
+	if game._can_breathe():
+		return ""
+	var res := ""
+	if game.finished:
+		res += " уровень кончился;"
+	if game.hearts.is_out():
+		res += " сердца кончились;"
+	if game.paused:
+		res += " пауза;"
+	if game.has_mistake():
+		res += " ошибочный блок на поле;"
+	if game._next_pending:
+		res += " ждёт «Далее»;"
+	if game.drag.is_dragging():
+		res += " блок в руке (двигали мышь над окном?);"
+	elif game.drag.is_busy():
+		res += " блок нажат в гнезде;"
+	if game.hints.ad_pending:
+		res += " реклама подсказки;"
+	if game.tutorial_hand.visible:
+		res += " рука обучения;"
+	if Transition.is_busy():
+		res += " шторка перехода;"
+	if GameState.is_audio_suspended():
+		res += " игра приглушена (окно без фокуса или реклама);"
+	return res if not res.is_empty() else " причина не найдена"
 
 
 ## "" — блоки лотка в покое: ровно в масштабе своего гнезда и посередине.
@@ -7103,16 +7139,19 @@ func _play_logic_level(game: Game, tag: String, frozen: bool, info: Dictionary) 
 				"%s: тупиковый ход %s не стал ошибкой (ходов %d, ошибок %d)" % [tag, str(mv[1]), game.moves.size(),
 				game.hearts.mistakes])
 		path.append("ошибка " + str(mv[1]))
-		_probe_input(game, tag, "тупиковый ход", info, true)
-		# В разгар тупика: через 0,45 с — звук ошибки, поле темнеет, трещина (без эффектов не темнеет — ждём до 0,8 с).
-		# Проба с нажатием (_probe_push) уже вернула блок в гнездо (нажатие на лоток — flush_mistake): тогда поле не
-		# темнеет, ждём 0,8 с — это тоже проверка, что ввод после ошибки не ломается.
+		# В кадр хода — без нажатий на лоток: нажатие сразу вернуло бы блок в гнездо (flush_mistake), и тупика с
+		# темнотой поля проба бы уже не застала (selftest 02.12: «пробы ввода не застали эффекты: поле темнеет»).
+		# Нажатия на лоток при ошибочном блоке на поле — следующая проба, в разгар тупика.
+		_probe_input(game, tag, "тупиковый ход", info, false)
+		# В разгар тупика: через 0,45 с (MISTAKE_WARN) — звук ошибки, поле темнеет, трещина (без эффектов не темнеет —
+		# ждём до 0,8 с). Темнота — обычный твин Board, hit-stop её не держит; возврат блока её не гасит.
 		var dead_ms := Time.get_ticks_msec()
 		while game.board.dimmed() <= 0.0 and Time.get_ticks_msec() < dead_ms + 800:
 			await get_tree().process_frame
+		# До трещины (MISTAKE_WARN) нажатий не было — блок её дождался: звук ошибки ровно один, даже если на медленном
+		# кадре ожидание перевалило за MISTAKE_RETURN и блок уже вернулся сам.
+		_logic_error_sounds = 1
 		_probe_input(game, tag, "тупик через %.2f с" % ((Time.get_ticks_msec() - dead_ms) / 1000.0), info, true)
-		# Блок ещё на поле — трещина и звук ошибки уже были (0,45 с < 0,8 с < MISTAKE_RETURN); вернулся — звука нет.
-		_logic_error_sounds = 1 if game.has_mistake() else 0
 		game.flush_mistake()
 		_check(not game.has_mistake() and game.moves.size() == before and game.hearts.mistakes == 1,
 				"%s: ошибочный блок не вернулся (ходов %d, ошибок %d)" % [tag, game.moves.size(), game.hearts.mistakes])
@@ -8025,6 +8064,9 @@ func _test_toast(game: Game) -> void:
 	_section("Сообщения (13.5d)")
 	var real := game.size
 	game.start_level(7)
+	# _test_pause сбросил прогресс — навыка «сердца» нет, и урок сердец (20.1d) через HEARTS_DELAY сам показал бы
+	# своё сообщение: «тычок» ×1.05 посреди проверки появления (selftest 02.12: «сообщение не проявилось до конца»).
+	game.coach.hearts_lesson = -1.0
 	await _frames(2)
 	var t := game.toast
 	var sb := t.get_theme_stylebox(&"panel") as StyleBoxFlat

@@ -267,8 +267,10 @@ func scroll_for(n: int, view_h: float, at: float) -> int:
 
 
 ## Видимая полоса карты: Vector2(верх, низ) в её координатах (ScrollContainer сдвигает карту вверх).
-func view_band() -> Vector2:
-	var top := -position.y
+## scroll_top — значение прокрутки, если известно (не меньше 0): ScrollContainer двигает карту отложенно
+## (queue_sort в конце кадра), поэтому сразу после scroll_vertical = … и в value_changed position карты ещё прежняя.
+func view_band(scroll_top := -1.0) -> Vector2:
+	var top := -position.y if scroll_top < 0.0 else scroll_top
 	return Vector2(top, top + get_parent_area_size().y)
 
 

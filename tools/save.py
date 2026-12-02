@@ -24,7 +24,7 @@
 Беседа вне Pod (24.10): /files/pod не смонтирован — save.py пишет только архив в файлы беседы
 (/files/conversation/shikaku_blocks_latest.zip) и печатает, куда его скопировать в Pod инструментом files `copy`
 (`conversation-<id>/shikaku_blocks_latest.zip` -> `pod-<podId>/backups/shikaku_blocks_latest.zip`). Pod проекта —
-«шикаку» (с 01.12 — vlt_se8GjQw4yC48zc, POD_ID ниже; прежние — vlt_RgerNu4NPTMFWM 29.11, vlt_tCyvJFiQXbcNvl 28.11 ночь, vlt_uE21YLgiDFhFar 27.11 вечер, vlt_q03Y16SxS92kZu 27.11 утро, vlt_6VgbxazGXR2L7J 27.11 ночь, vlt_DzP3sLWX0IWCX5 27.11, vlt_ARsg1DssPHwfgk 12.11 вечер, vlt_iNDjfxkx193Pv8 12.11, vlt_UkLgWQC9NxQuyi 11.11, vlt_iNDjfx6LL931Sa 24.10). Лучше работать в беседе
+«шикаку» (с 02.12 — vlt_IxvcBMp1o6GFbb, POD_ID ниже; прежние — vlt_se8GjQw4yC48zc 01.12, vlt_RgerNu4NPTMFWM 29.11, vlt_tCyvJFiQXbcNvl 28.11 ночь, vlt_uE21YLgiDFhFar 27.11 вечер, vlt_q03Y16SxS92kZu 27.11 утро, vlt_6VgbxazGXR2L7J 27.11 ночь, vlt_DzP3sLWX0IWCX5 27.11, vlt_ARsg1DssPHwfgk 12.11 вечер, vlt_iNDjfxkx193Pv8 12.11, vlt_UkLgWQC9NxQuyi 11.11, vlt_iNDjfx6LL931Sa 24.10). Лучше работать в беседе
 внутри Pod: тогда всё как раньше.
 
 Что не сохраняется: кэши (__pycache__, *.pyc, tools/.levels_cache.jsonl), .godot/, build/.
@@ -49,7 +49,7 @@ POD = os.path.join(POD_ROOT, "shikaku_blocks")
 BACKUPS = os.path.join(POD_ROOT, "backups")
 CONV = "/files/conversation"   # файлы текущей беседы: туда же копия latest.zip
 LATEST = "shikaku_blocks_latest.zip"
-POD_ID = "vlt_se8GjQw4yC48zc"   # Pod «шикаку» (01.12); для подсказки, когда Pod не смонтирован
+POD_ID = "vlt_IxvcBMp1o6GFbb"   # Pod «шикаку» (02.12); для подсказки, когда Pod не смонтирован
 ZIP_ROOT = "shikaku_blocks"
 
 SKIP_DIRS = {"__pycache__", ".godot", "build", ".import", ".git"}
