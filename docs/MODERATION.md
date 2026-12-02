@@ -62,8 +62,10 @@
 
 - Платформы: «Десктоп» и «Мобильные»; ориентация — «Портретная».
 - Возрастной рейтинг — **решение** (по содержанию игры подходит 0+).
-- Лидерборды `score` и `daily_streak` (README, «Функции Яндекса»); Remote Config — семь флагов (README, «Remote Config»):
-  три рекламных и четыре сердец — `hearts`, `hearts_from_level`, `revive_max`, `revive_free_on_fail` (20.1e).
+- Лидерборды `score` и `daily_streak` (README, «Функции Яндекса»); Remote Config — восемь флагов (README, «Remote Config»):
+  четыре рекламных (с 20.5 — `interstitial_first_after_ms`, первая межстраничная после 4 минут игры) и четыре
+  сердец — `hearts`, `hearts_from_level`, `revive_max`, `revive_free_on_fail` (20.1e). Заводить не обязательно:
+  без консоли игра берёт значения по умолчанию.
 - Номер счётчика Метрики — `METRIKA_ID` в `web/shell.html` (16.1): **вписан 22.10 — 113726044**, 19 целей заведены;
   после 20.1e завести ещё `heart_lost`, `hearts_out`, `revive` (цель `undo` больше не приходит — её можно удалить);
   осталась проверка целей в черновике (`_ym_debug=1`).

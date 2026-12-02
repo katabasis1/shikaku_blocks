@@ -24,7 +24,9 @@ extends Node
 ##     таблицы лидеров после сброса (16.3): лучшее принятое Яндексом переживает сброс, JSON, файл и облако
 ##     любого поколения, меньший счёт и серия в таблицу не уходят (мост JS — подделка FakeBridge);
 ##     функции Яндекса (16.2a): флаги Remote Config (мусор — значение по умолчанию, пределы), отзыв на 11–15 уровне
-##     (один запрос за сессию, запоминается по ответу); ярлыка нет (убран в 16.2b);
+##     (один запрос за сессию, запоминается по ответу); ярлыка нет (убран в 16.2b); межстраничная по времени (20.5):
+##     флаг interstitial_first_after_ms, часы игры (идут только на уровне), причины отказа по порядку, отсрочка после
+##     открывшейся рекламы за награду (мост — FakeBridge);
 ##  6. настройки: шины Music/SFX, settings.cfg, приглушение, перенос звука из сохранения v3;
 ##     окно настроек и паузы: переключатели, сброс с подтверждением, Esc, «В меню»;
 ##  7. игра целиком: рука-обучение (когда видна, что показывает, ходы руки проходят
@@ -236,6 +238,7 @@ func _run() -> void:
 	_test_epoch()
 	_test_leaderboard_sent()
 	_test_yandex_features()
+	_test_interstitial_timing()
 	_test_tutorial_save()
 	_test_settings()
 	await _test_settings_panel()
@@ -1162,6 +1165,7 @@ func _test_yandex_features() -> void:
 	var defaults := YSDK.flag_defaults()
 	_check(defaults == {"interstitial_from_level": str(YSDK.DEFAULT_INTERSTITIAL_FROM_LEVEL),
 			"interstitial_interval_ms": str(YSDK.DEFAULT_INTERSTITIAL_INTERVAL_MS),
+			"interstitial_first_after_ms": "240000",
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
 			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1"},
 			"флаги по умолчанию: %s" % str(defaults))
@@ -1379,6 +1383,158 @@ func _test_yandex_features() -> void:
 	print("  флаги: строки, мусор и пределы, по умолчанию — одни для JS и игры; отзыв: только 11–15, одна просьба за "
 			+ "сессию, гость и сбой не запоминаются, показ и «уже оценил» — да; «Оценить игру»: вошедшему по canReview, "
 			+ "гостю — вход, затем оценка; старый флаг tutorial_variant не мешает")
+
+
+## Межстраничная реклама по времени (20.5, PLAN 20.5): флаг interstitial_first_after_ms (по умолчанию 4 минуты, 0 —
+## только порог по уровню, мусор — по умолчанию, пределы); часы игры в сессии (YSDK.session_play_ms) идут, пока идёт
+## GameplayAPI, — пауза, скрытая вкладка, реклама их останавливают; причины YSDK.interstitial_wait_reason по порядку
+## (уровень, время игры, интервал, реклама за награду); реклама за награду, которая открылась (досмотрел или закрыл),
+## откладывает межстраничную на interstitial_interval_ms, не открылась (или таймаут) — нет; show_interstitial зовёт
+## мост, только когда причин нет (мост — FakeBridge). После возрождения — Game.wants_interstitial (_test_hearts_out).
+func _test_interstitial_timing() -> void:
+	_section("Межстраничная реклама по времени (20.5)")
+	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK.interstitial_first_after_ms,
+			YSDK._free_hints, YSDK.flags_ready]
+	var saved_clock := [YSDK._play_ms, YSDK._play_since_ms, YSDK._gameplay_wanted, YSDK._gameplay_active,
+			YSDK._suspend.duplicate(), YSDK._last_interstitial_ms, YSDK._last_rewarded_ms]
+	var saved_bridge: Variant = YSDK._bridge
+	var saved_available := YSDK.is_available
+	var saved_level := GameState.level
+	# Флаг: строки из консоли; 0 — можно (как до 20.5); мусор — по умолчанию; вне пределов — край.
+	_check(YSDK.DEFAULT_INTERSTITIAL_FIRST_AFTER_MS == 240000 and YSDK.interstitial_first_after_ms >= 0,
+			"первая межстраничная по умолчанию — через %d мс игры (ждали 240000)" % YSDK.DEFAULT_INTERSTITIAL_FIRST_AFTER_MS)
+	for c: Array in [["60000", 60000], [" 0 ", 0], ["-5", 0], ["abc", 240000], ["1.5", 240000],
+			["99999999", YSDK.FLAG_FIRST_AFTER_MS_MAX]]:
+		YSDK._handle_event("flags", {"interstitial_first_after_ms": c[0]})
+		_check(YSDK.interstitial_first_after_ms == c[1], "флаг interstitial_first_after_ms «%s»: %d, ждали %d" % [c[0],
+				YSDK.interstitial_first_after_ms, c[1]])
+	YSDK._handle_event("flags", null)
+	_check(YSDK.interstitial_first_after_ms == YSDK.DEFAULT_INTERSTITIAL_FIRST_AFTER_MS,
+			"флаги без ответа: первая межстраничная через %d мс" % YSDK.interstitial_first_after_ms)
+
+	# Часы игры: идут с GameplayAPI.start, стоят на скрытой вкладке, в рекламе и после stop (SDK нет — мост не нужен).
+	YSDK.is_available = false
+	YSDK._bridge = null
+	YSDK._gameplay_wanted = false
+	YSDK._suspend.clear()
+	YSDK._play_ms = 0
+	YSDK._play_since_ms = -1
+	_check(YSDK.session_play_ms() == 0, "часы игры до начала уровня: %d мс" % YSDK.session_play_ms())
+	YSDK._set_suspended(&"ad", true)
+	YSDK._set_suspended(&"ad", false)
+	_check(YSDK._play_since_ms < 0 and YSDK.session_play_ms() == 0, "реклама вне уровня запустила часы игры")
+	YSDK.gameplay_start()
+	_check(YSDK._play_since_ms >= 0, "часы игры не пошли с началом уровня (GameplayAPI.start)")
+	YSDK._play_since_ms -= 5000  # будто прошло 5 с игры
+	_check(YSDK.session_play_ms() >= 5000, "5 с игры: часы показывают %d мс" % YSDK.session_play_ms())
+	YSDK._set_suspended(&"hidden", true)
+	var hidden_at := YSDK.session_play_ms()
+	_check(YSDK._play_since_ms < 0 and hidden_at >= 5000 and YSDK._play_ms == hidden_at,
+			"скрытая вкладка не остановила часы игры (%d мс, отрезок с %d)" % [hidden_at, YSDK._play_since_ms])
+	YSDK._set_suspended(&"hidden", false)
+	_check(YSDK._play_since_ms >= 0, "вкладка снова видна, уровень идёт — часы игры стоят")
+	YSDK._set_suspended(&"ad", true)
+	_check(YSDK._play_since_ms < 0, "реклама посреди уровня не остановила часы игры")
+	YSDK._set_suspended(&"ad", false)
+	YSDK.gameplay_stop()
+	var stopped := YSDK.session_play_ms()
+	_check(YSDK._play_since_ms < 0 and stopped >= hidden_at and stopped < hidden_at + 2000,
+			"конец уровня (GameplayAPI.stop): часы %d мс, отрезок с %d" % [stopped, YSDK._play_since_ms])
+
+	# Причины по порядку: уровень, время игры, интервал после межстраничной, отсрочка после рекламы за награду.
+	var now := Time.get_ticks_msec()
+	YSDK.interstitial_from_level = 4
+	YSDK.interstitial_interval_ms = 90000
+	YSDK.interstitial_first_after_ms = 240000
+	YSDK._last_interstitial_ms = now - 100000
+	YSDK._last_rewarded_ms = -1
+	YSDK._play_ms = 300000
+	var reasons := [
+		[3, 300000, 240000, -100000, -1, "level"],
+		[4, 300000, 240000, -100000, -1, ""],
+		[40, 239000, 240000, -100000, -1, "play_time"],
+		[40, 0, 0, -100000, -1, ""],  # 0 — только порог по уровню
+		[40, 240000, 240000, -100000, -1, ""],
+		[40, 240000, 240000, -1000, -1, "interval"],
+		[40, 240000, 240000, -100000, -1000, "rewarded"],
+		[40, 240000, 240000, -100000, -100000, ""],
+		[3, 1000, 240000, -1000, -1000, "level"],
+	]
+	for c: Array in reasons:
+		GameState.level = c[0]
+		YSDK._play_ms = c[1]
+		YSDK.interstitial_first_after_ms = c[2]
+		YSDK._last_interstitial_ms = now + int(c[3])
+		YSDK._last_rewarded_ms = -1 if int(c[4]) == -1 else now + int(c[4])
+		_check(YSDK.interstitial_wait_reason() == c[5], "межстраничная: уровень %d, игра %d из %d мс, межстраничная %d мс "
+				% [c[0], c[1], c[2], -int(c[3])] + "назад, за награду %d: «%s», ждали «%s»" % [c[4],
+				YSDK.interstitial_wait_reason(), c[5]])
+
+	# Реклама за награду через мост: открылась — отсрочка, не открылась или таймаут — нет.
+	GameState.level = 40
+	YSDK._play_ms = 300000
+	YSDK.interstitial_first_after_ms = 240000
+	YSDK._last_interstitial_ms = now - 100000
+	var fake := FakeBridge.new()
+	YSDK._bridge = fake
+	YSDK.is_available = true
+	var got: Array = []
+	var on_rew := func(rewarded: bool) -> void: got.append(rewarded)
+	var rew_cases := [
+		[[["rew_close", null]], false, ""],
+		[[], false, ""],  # таймаут
+		[[["rew_open", null], ["rew_close", null]], true, "rewarded"],
+		[[["rew_open", null], ["rew_reward", null], ["rew_close", null]], true, "rewarded"],
+	]
+	for c: Array in rew_cases:
+		YSDK._last_rewarded_ms = -1
+		YSDK.show_rewarded(on_rew)
+		var events: Array = c[0]
+		for e: Array in events:
+			YSDK._handle_event(e[0], e[1])
+		if events.is_empty():
+			YSDK._finish_ad("timeout")
+		_check((YSDK._last_rewarded_ms >= 0) == c[1] and YSDK.interstitial_wait_reason() == c[2]
+				and YSDK._ad_kind == YSDK.AD_NONE, "реклама за награду %s (%s): отсрочка с %d, причина «%s», ждали «%s»"
+				% [str(events), YSDK.last_ad_result, YSDK._last_rewarded_ms, YSDK.interstitial_wait_reason(), c[2]])
+
+	# show_interstitial: причина есть — мост не зовётся (колбэк — отложенно); нет — показ, после него — интервал.
+	var inter: Array = []
+	var on_inter := func() -> void: inter.append(true)
+	YSDK._last_rewarded_ms = -1
+	YSDK._play_ms = 100000
+	fake.other.clear()
+	YSDK.show_interstitial(on_inter)
+	_check(not fake.other.has("showInterstitial") and YSDK._ad_kind == YSDK.AD_NONE,
+			"межстраничная после 100 с игры: вызовы %s" % str(fake.other))
+	YSDK._play_ms = 300000
+	YSDK.show_interstitial(on_inter)
+	_check(fake.other.has("showInterstitial") and YSDK._ad_kind == YSDK.AD_INTERSTITIAL,
+			"межстраничная после 5 минут игры не показана: вызовы %s" % str(fake.other))
+	YSDK._handle_event("inter_open", null)
+	YSDK._handle_event("inter_close", true)
+	_check(YSDK._ad_kind == YSDK.AD_NONE and inter.size() == 1 and YSDK.interstitial_wait_reason() == "interval",
+			"после межстраничной: колбэков %d, причина «%s»" % [inter.size(), YSDK.interstitial_wait_reason()])
+
+	YSDK._bridge = saved_bridge
+	YSDK.is_available = saved_available
+	GameState.level = saved_level
+	YSDK._play_ms = saved_clock[0]
+	YSDK._play_since_ms = saved_clock[1]
+	YSDK._gameplay_wanted = saved_clock[2]
+	YSDK._gameplay_active = saved_clock[3]
+	YSDK._suspend = saved_clock[4]
+	YSDK._last_interstitial_ms = saved_clock[5]
+	YSDK._last_rewarded_ms = saved_clock[6]
+	YSDK.interstitial_from_level = saved_flags[0]
+	YSDK.interstitial_interval_ms = saved_flags[1]
+	YSDK.interstitial_first_after_ms = saved_flags[2]
+	YSDK._free_hints = saved_flags[3]
+	YSDK.flags_ready = saved_flags[4]
+	Analytics.journal.clear()
+	print("  флаг interstitial_first_after_ms (4 минуты; 0, мусор, пределы); часы игры идут только на уровне, стоят "
+			+ "в паузе вкладки и рекламы; причины: уровень → время игры → интервал → реклама за награду; открывшаяся "
+			+ "реклама за награду откладывает межстраничную, не открывшаяся — нет")
 
 
 ## Навыки обучения в сохранении (v5): биты переживают JSON и файл, облако
@@ -5597,6 +5753,7 @@ func _test_hearts_out(game: Game, levels: Array[int]) -> void:
 			var saved_free := YSDK._revive_free_on_fail
 			var saved_bridge: Variant = YSDK._bridge
 			var saved_available := YSDK.is_available
+			var saved_rewarded_at := YSDK._last_rewarded_ms  # реклама за сердце откладывает межстраничную (20.5)
 			YSDK._revive_max = 2
 			YSDK._revive_free_on_fail = true
 			YSDK.is_available = false
@@ -5606,6 +5763,7 @@ func _test_hearts_out(game: Game, levels: Array[int]) -> void:
 				YSDK._finish_ad("timeout")
 			YSDK._bridge = saved_bridge
 			YSDK.is_available = saved_available
+			YSDK._last_rewarded_ms = saved_rewarded_at
 			YSDK._revive_max = saved_max
 			YSDK._revive_free_on_fail = saved_free
 			return
@@ -6215,6 +6373,7 @@ func _test_analytics() -> void:
 			and YSDK.ad_result(YSDK.AD_REWARDED, true, false) == "closed"
 			and YSDK.ad_result(YSDK.AD_REWARDED, false, false) == "not_shown", "YSDK.ad_result: итоги рекламы")
 	var last_inter: int = YSDK._last_interstitial_ms
+	var last_rew: int = YSDK._last_rewarded_ms
 	var got: Array = []
 	var on_rew := func(rewarded: bool) -> void: got.append(rewarded)
 	var on_inter := func() -> void: got.append("inter")
@@ -6240,6 +6399,7 @@ func _test_analytics() -> void:
 				"реклама %s %s: цель %s, колбэк %s (ждали «%s», %s)" % [kind, str(events), str(Analytics.last(goal_id)),
 				str(got), c[2], str(c[3])])
 	YSDK._last_interstitial_ms = last_inter
+	YSDK._last_rewarded_ms = last_rew
 	# Отзыв: ответ feedback → итог; запрос в этом запуске уже был — повторно не просим.
 	var asked: bool = YSDK._review_requested_this_session
 	var review_cases := [[{"feedbackSent": true}, "sent"], [{"feedbackSent": false}, "closed"],

@@ -922,7 +922,8 @@ func _on_next_pressed() -> void:
 	if not wants_interstitial():
 		_go_to_next_level.call_deferred(session)
 		return
-	# Межстраничная реклама (YSDK сам следит за частотой; вне Яндекса — сразу колбэк).
+	# Межстраничная реклама: YSDK сам решает, можно ли (уровень, 4 минуты игры, интервал, отсрочка после рекламы за
+	# награду — 20.5, YSDK.interstitial_wait_reason); вне Яндекса — сразу колбэк.
 	YSDK.show_interstitial(_go_to_next_level.bind(session))
 
 

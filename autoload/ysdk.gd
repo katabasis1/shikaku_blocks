@@ -31,6 +31,10 @@ const LEADERBOARD_NAME := "score"
 const DAILY_LEADERBOARD_NAME := "daily_streak"
 const DEFAULT_INTERSTITIAL_FROM_LEVEL := 4
 const DEFAULT_INTERSTITIAL_INTERVAL_MS := 90000
+## Первая межстраничная в сессии — не раньше стольких мс игры (20.5, PLAN 20.5): уровни 1–3 проходятся за минуту, и
+## один порог по уровню (interstitial_from_level) показал бы рекламу уже на второй минуте. Игра — время, пока идёт
+## GameplayAPI (session_play_ms). 0 — только порог по уровню, как до 20.5.
+const DEFAULT_INTERSTITIAL_FIRST_AFTER_MS := 240000
 const DEFAULT_FREE_HINTS_PER_LEVEL := 1
 ## Сердца (20.1a, PLAN 20.1): сколько на попытку уровня (0 — без предела: сердец не видно, ошибки считаются, звёзды
 ## 3 − ошибки), с какого уровня основного пути (раньше — обучение со страховкой; задача дня — всегда с сердцами),
@@ -44,6 +48,7 @@ const FLAG_FROM_LEVEL_MIN := 1
 const FLAG_FROM_LEVEL_MAX := 1000
 const FLAG_INTERVAL_MS_MIN := 60000  # чаще раза в минуту Яндекс межстраничную всё равно не покажет
 const FLAG_INTERVAL_MS_MAX := 3600000
+const FLAG_FIRST_AFTER_MS_MAX := 3600000
 const FLAG_FREE_HINTS_MAX := 5
 const FLAG_HEARTS_MAX := 5
 const FLAG_REVIVE_MAX := 10
@@ -265,6 +270,15 @@ var _suspend: Dictionary = {}  # причины паузы геймплея: р�
 var _last_interstitial_ms: int = 0
 var interstitial_from_level: int = DEFAULT_INTERSTITIAL_FROM_LEVEL
 var interstitial_interval_ms: int = DEFAULT_INTERSTITIAL_INTERVAL_MS
+var interstitial_first_after_ms: int = DEFAULT_INTERSTITIAL_FIRST_AFTER_MS
+## Конец последней рекламы за награду, которая открылась (20.5): межстраничная — не раньше чем через
+## interstitial_interval_ms после неё. −1 — в этой сессии такой не было.
+var _last_rewarded_ms: int = -1
+## Время игры в сессии (20.5, session_play_ms): сумма законченных отрезков, мс, и начало текущего (−1 — сейчас не
+## играет). Отрезок — пока GameplayAPI идёт: уровень на экране, без паузы, окна «Сердца закончились», победы, рекламы,
+## паузы платформы и скрытой вкладки. Считается и вне Яндекс Игр (SDK нет) — так его видит selftest.
+var _play_ms: int = 0
+var _play_since_ms: int = -1
 var _free_hints: int = DEFAULT_FREE_HINTS_PER_LEVEL
 var _hearts: int = DEFAULT_HEARTS
 var _hearts_from_level: int = DEFAULT_HEARTS_FROM_LEVEL
@@ -356,15 +370,41 @@ func is_rewarded_available() -> bool:
 
 
 ## Межстраничная реклама. on_done() вызывается всегда: после рекламы или сразу,
-## если показывать нельзя (рано, часто, нет SDK, уже идёт реклама).
+## если показывать нельзя (рано, часто, нет SDK, уже идёт реклама; почему — interstitial_wait_reason).
 func show_interstitial(on_done: Callable) -> void:
-	var too_early := GameState.level < interstitial_from_level
-	var too_often := Time.get_ticks_msec() - _last_interstitial_ms < interstitial_interval_ms
-	if not is_available or _ad_kind != AD_NONE or too_early or too_often:
+	if not is_available or _ad_kind != AD_NONE or not interstitial_wait_reason().is_empty():
 		on_done.call_deferred()
 		return
 	_start_ad(AD_INTERSTITIAL, on_done)
 	_bridge.showInterstitial()
+
+
+## Почему межстраничную сейчас не показать по правилам частоты (20.5); "" — можно (SDK и идущую рекламу проверяет
+## show_interstitial):
+##   "level"     — открытый уровень меньше interstitial_from_level;
+##   "play_time" — в этой сессии меньше interstitial_first_after_ms игры (session_play_ms);
+##   "interval"  — с прошлой межстраничной (или с запуска, как было до 20.5) меньше interstitial_interval_ms;
+##   "rewarded"  — с конца рекламы за награду меньше interstitial_interval_ms.
+## После возрождения на уровне межстраничной нет — это решает Game.wants_interstitial (20.1b).
+func interstitial_wait_reason() -> String:
+	if GameState.level < interstitial_from_level:
+		return "level"
+	if session_play_ms() < interstitial_first_after_ms:
+		return "play_time"
+	var now := Time.get_ticks_msec()
+	if now - _last_interstitial_ms < interstitial_interval_ms:
+		return "interval"
+	if _last_rewarded_ms >= 0 and now - _last_rewarded_ms < interstitial_interval_ms:
+		return "rewarded"
+	return ""
+
+
+## Сколько мс игры набралось в этой сессии (20.5): время, пока идёт GameplayAPI (см. _play_ms). Меню, карта, пауза,
+## окна, реклама и скрытая вкладка не считаются.
+func session_play_ms() -> int:
+	if _play_since_ms < 0:
+		return _play_ms
+	return _play_ms + Time.get_ticks_msec() - _play_since_ms
 
 
 ## Реклама за награду. on_done(rewarded: bool) вызывается всегда; почему без награды — last_ad_result.
@@ -405,6 +445,8 @@ func _finish_ad(result: String = "", shown: bool = true) -> void:
 	Analytics.ad(kind, result)
 	if kind == AD_REWARDED:
 		last_ad_result = result
+		if result == "rewarded" or result == "closed":  # открылась — межстраничная отложена (20.5)
+			_last_rewarded_ms = Time.get_ticks_msec()
 	if not cb.is_valid():
 		return
 	if kind == AD_REWARDED:
@@ -557,12 +599,23 @@ func _set_suspended(reason: StringName, on: bool) -> void:
 
 
 func _sync_gameplay() -> void:
+	var active := _gameplay_wanted and _suspend.is_empty()
+	_run_play_clock(active)
 	if not is_available:
 		return
-	var active := _gameplay_wanted and _suspend.is_empty()
 	if active != _gameplay_active:
 		_gameplay_active = active
 		_bridge.gameplay(active)
+
+
+## Часы игры в сессии (20.5): идут, пока active (GameplayAPI идёт), — session_play_ms.
+func _run_play_clock(active: bool) -> void:
+	var now := Time.get_ticks_msec()
+	if active and _play_since_ms < 0:
+		_play_since_ms = now
+	elif not active and _play_since_ms >= 0:
+		_play_ms += now - _play_since_ms
+		_play_since_ms = -1
 
 
 # --- Облако и лидерборд -------------------------------------------------------
@@ -764,6 +817,7 @@ static func flag_defaults() -> Dictionary:
 	return {
 		"interstitial_from_level": str(DEFAULT_INTERSTITIAL_FROM_LEVEL),
 		"interstitial_interval_ms": str(DEFAULT_INTERSTITIAL_INTERVAL_MS),
+		"interstitial_first_after_ms": str(DEFAULT_INTERSTITIAL_FIRST_AFTER_MS),
 		"free_hints_per_level": str(DEFAULT_FREE_HINTS_PER_LEVEL),
 		"hearts": str(DEFAULT_HEARTS),
 		"hearts_from_level": str(DEFAULT_HEARTS_FROM_LEVEL),
@@ -791,6 +845,8 @@ func _apply_flags(data: Variant) -> void:
 			FLAG_FROM_LEVEL_MIN, FLAG_FROM_LEVEL_MAX)
 	interstitial_interval_ms = flag_int(flags, "interstitial_interval_ms", DEFAULT_INTERSTITIAL_INTERVAL_MS,
 			FLAG_INTERVAL_MS_MIN, FLAG_INTERVAL_MS_MAX)
+	interstitial_first_after_ms = flag_int(flags, "interstitial_first_after_ms", DEFAULT_INTERSTITIAL_FIRST_AFTER_MS,
+			0, FLAG_FIRST_AFTER_MS_MAX)
 	_free_hints = flag_int(flags, "free_hints_per_level", DEFAULT_FREE_HINTS_PER_LEVEL, 0, FLAG_FREE_HINTS_MAX)
 	_hearts = flag_int(flags, "hearts", DEFAULT_HEARTS, 0, FLAG_HEARTS_MAX)
 	_hearts_from_level = flag_int(flags, "hearts_from_level", DEFAULT_HEARTS_FROM_LEVEL,
