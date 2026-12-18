@@ -3249,6 +3249,75 @@ func _check_settings_look(panel: SettingsPanel, tag: String) -> void:
 			_check(w <= SettingsPanel.CARD_W - 2.0 * SettingsPanel.CARD_PAD and fs >= 36,
 					"%s (%s): «%s» в шапке %.0f px при %d" % [tag, lang, text, w, fs])
 	TranslationServer.set_locale(loc)
+	# Номер версии (21.9): мелко внизу экрана, видно, не на карточке.
+	var vl := panel.version_label
+	_check(vl.visible and vl.text == "v" + Analytics.version() and screen.encloses(vl.get_global_rect())
+			and not vl.get_global_rect().intersects(r), "%s: версия «%s» %s (карточка %s)" % [tag, vl.text,
+			str(vl.get_global_rect()), str(r)])
+
+
+## Версия и ошибки (21.9): номер версии X.Y.Z; цель error — текст одной строкой без длинных чисел, без повторов, не
+## больше ERROR_LIMIT; ErrorLogger пропускает предупреждения, место — «файл:строка»; настоящая ошибка (push_error)
+## доходит до цели через Logger движка. Счёт ошибок запуска после проверки — как был.
+func _test_errors() -> void:
+	var ver := Analytics.version()
+	_check(RegEx.create_from_string("^\\d+\\.\\d+\\.\\d+$").search(ver) != null,
+			"версия «%s» — не X.Y.Z (application/config/version в project.godot)" % ver)
+	var t := Analytics.error_text(" game.gd:12 ", "Node  not\nfound: 1234567 at 42 ")
+	_check(t == "game.gd:12 Node not found: # at 42", "текст ошибки: «%s»" % t)
+	t = Analytics.error_text("", "y".repeat(300))
+	_check(t.length() == Analytics.ERROR_TEXT_MAX and t.ends_with("…"), "длинный текст ошибки: %d знаков" % t.length())
+	var sent0 := Analytics.errors_sent
+	var keys0: Dictionary = Analytics._error_keys.duplicate()
+	Analytics.errors_sent = 0
+	Analytics._error_keys.clear()
+	Analytics.journal.clear()
+
+	# ErrorLogger (его методы зовёт движок; здесь — напрямую): предупреждение — мимо, цели — кадром позже. Стек —
+	# типизированный пустой массив (Array[ScriptBacktrace], как передаёт движок): место — из file:line.
+	var lg := Analytics._logger
+	var no_bt: Array[ScriptBacktrace] = []
+	lg._log_error("f", "res://scripts/foo.gd", 7, "Warn", "", false, Logger.ERROR_TYPE_WARNING, no_bt)
+	lg._log_error("f", "res://scripts/foo.gd", 7, "Bad call", "", false, Logger.ERROR_TYPE_SCRIPT, no_bt)
+	lg._log_error("f", "core/variant/variant_utility.cpp", 1024, "Cond", "Real text", false, Logger.ERROR_TYPE_ERROR,
+			no_bt)
+	lg._log_error("", "", 0, "Shader fail", "", false, Logger.ERROR_TYPE_SHADER, no_bt)
+	_check(Analytics.count("error") == 0, "ErrorLogger прислал цели сразу, не из главного потока кадром позже")
+	await _frames(2)
+	var errs: Array = []
+	for e: Dictionary in Analytics.journal:
+		if e["goal"] == "error":
+			errs.append(e["params"])
+	var want := [{"error": {ver: {"script": "foo.gd:7 Bad call"}}}, {"error": {ver: {"engine": "variant_utility.cpp:1024 Real text"}}},
+			{"error": {ver: {"shader": "Shader fail"}}}]
+	_check(errs == want, "ErrorLogger → error: %s (ждали %s)" % [str(errs), str(want)])
+	_check(lg.take().is_empty(), "очередь ErrorLogger не опустела после кадра")
+
+	# Настоящая ошибка через Logger движка (OS.add_logger). В выводе — строка ERROR «selftest 21.9»: так и должно быть.
+	push_error("selftest 21.9: проверочная ошибка, так и должно быть")
+	await _frames(2)
+	var pe := Analytics.last("error")
+	_check(str(pe.get("params", {})).contains("проверочная ошибка"), "push_error не дошёл до цели error: %s" % str(pe))
+
+	# Без повторов (числа от 5 цифр не в счёт), пустая — нет, другой вид — не повтор; всего не больше ERROR_LIMIT.
+	Analytics.errors_sent = 0
+	Analytics._error_keys.clear()
+	Analytics.journal.clear()
+	var got: Array = [Analytics.report_error("script", "game.gd:5", "Invalid call 1234567"),
+			Analytics.report_error("script", "game.gd:5", "Invalid call 7654321"),
+			Analytics.report_error("engine", "game.gd:5", "Invalid call 1234567"),
+			Analytics.report_error("script", "", ""), Analytics.report_error("shader", "a.gdshader:1", "x"),
+			Analytics.report_error("script", "b.gd:1", "y"), Analytics.report_error("script", "c.gd:1", "z"),
+			Analytics.report_error("script", "d.gd:1", "over")]
+	var want_got := [true, false, true, false, true, true, true, false]
+	_check(got == want_got and Analytics.count("error") == Analytics.ERROR_LIMIT and Analytics.errors_sent == Analytics.ERROR_LIMIT,
+			"цель error: отправлено %s (ждали %s), целей %d из %d" % [str(got), str(want_got), Analytics.count("error"),
+			Analytics.ERROR_LIMIT])
+	var first: Dictionary = Analytics.journal[0]["params"] if not Analytics.journal.is_empty() else {}
+	_check(first == {"error": {ver: {"script": "game.gd:5 Invalid call #"}}}, "первая цель error: %s" % str(first))
+	Analytics.errors_sent = sent0
+	Analytics._error_keys = keys0
+	Analytics.journal.clear()
 
 
 ## Подпись таблетки (13.5e): размер PillButton.caption_size — не меньше MIN_FONT_K от темы, и с ним строка
@@ -6281,6 +6350,7 @@ func _test_analytics() -> void:
 			and int(Analytics.journal[0]["params"]["n"]) == 5 and Analytics.count("selftest") == Analytics.JOURNAL_SIZE,
 			"журнал целей: %d записей (ждали %d, старые — в начале)" % [Analytics.journal.size(), Analytics.JOURNAL_SIZE])
 	Analytics.journal.clear()
+	await _test_errors()
 
 	# Навык обучения: цель один раз на навык, вне уровня — "menu" (попытку, если её оставил прошлый раздел, закрываем).
 	Analytics.run_end(&"exit", -1, -1)

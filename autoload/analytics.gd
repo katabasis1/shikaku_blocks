@@ -18,6 +18,15 @@ extends Node
 ## закончились» (чем кончилось); в итогах попытки на уровне с сердцами — hearts «осталось/всего». Отмены у игрока
 ## нет (20.1a) — цели undo больше нет. Ежедневная задача — цели daily_start / daily_win / daily_exit /
 ## daily_restart, ключ "day" вместо номера уровня. «Лаборатория» (отладка) не считается.
+##
+## Версия и ошибки (21.9): номер версии — application/config/version в project.godot (version(); он же — первый раздел
+## CHANGELOG.md, сверяет check_gd.py), уходит в game_ready и в цели error. Ошибки у игроков ловит ErrorLogger
+## (Logger Godot 4.5+, OS.add_logger в _init — Analytics первая в автозагрузке, чтобы видеть и ошибки при загрузке
+## GameState): ошибки движка, скриптов и шейдеров, предупреждения — нет. Logger зовут из любого потока, поэтому он
+## только копит ошибки под мьютексом, а цели шлёт главный поток (flush_errors). Цель error — {"error": {версия:
+## {вид: "файл:строка текст"}}}, в отчёте «error → 1.0.0 → script → где и что»; одинаковые — один раз, всего не
+## больше ERROR_LIMIT за запуск. Ошибки JS страницы шлёт оболочка web/shell.html той же целью (вид js) и с тем же
+## лимитом — общим для игры и страницы (ShikakuMetrika.goal пропускает лишние error).
 
 ## Границы интервалов секунд (span): "0-3", "3-5", …, "120-300", "300+". Те же — в web/shell.html (SPAN_EDGES),
 ## сверяет tools/check_shell.py.
@@ -30,6 +39,10 @@ const DAILY_KEY := "day"
 ## сердце дано; free — сердце дано бесплатно (рекламы нет или она не показалась, флаг revive_free_on_fail);
 ## closed — закрыл рекламу раньше награды; not_shown — реклама не показалась, а бесплатное уже брали.
 const REVIVE_RESULTS: Array[String] = ["rewarded", "free", "closed", "not_shown"]
+## Цель error (21.9): не больше ERROR_LIMIT за запуск (то же число — ERROR_LIMIT в web/shell.html, сверяет
+## check_shell.py), текст «место текст» — не длиннее ERROR_TEXT_MAX.
+const ERROR_LIMIT := 5
+const ERROR_TEXT_MAX := 140
 ## Имена навыков обучения (биты Tutorial) в цели tutorial_step.
 const SKILL_NAMES := {
 	Tutorial.DRAG: "drag", Tutorial.ROTATE: "rotate", Tutorial.ONE_NUMBER: "one_number", Tutorial.SOLO: "solo",
@@ -44,6 +57,8 @@ var sent: int = 0
 var run_key: String = ""
 ## Открытая попытка — ежедневная задача.
 var run_daily: bool = false
+## Сколько целей error ушло за запуск (не больше ERROR_LIMIT).
+var errors_sent: int = 0
 
 var _js = null  # JavaScriptObject window.ShikakuMetrika (только в вебе); без типа — как YSDK._bridge
 var _ready_sent: bool = false
@@ -51,11 +66,26 @@ var _run_start_ms: int = 0
 var _first_move: bool = false
 var _dead_ends: int = 0
 var _hints: int = 0
+var _logger: ErrorLogger = null
+var _error_keys: Dictionary = {}
+
+
+func _init() -> void:
+	# Как можно раньше: ошибки при загрузке следующих автозагрузок (GameState, сохранение) тоже в Метрику.
+	_logger = ErrorLogger.new(self)
+	OS.add_logger(_logger)
 
 
 func _ready() -> void:
 	if OS.has_feature("web") and Engine.has_singleton(&"JavaScriptBridge"):
 		_js = Engine.get_singleton(&"JavaScriptBridge").get_interface("ShikakuMetrika")
+	if _js != null:
+		_js.setVersion(version())  # ошибки JS страницы — под той же версией
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and _logger != null:
+		OS.remove_logger(_logger)
 
 
 ## Цели уходят в Метрику: веб, оболочка web/shell.html и номер счётчика в ней.
@@ -105,14 +135,57 @@ static func level_key(n: int) -> String:
 	return "L%04d" % n
 
 
+## Номер версии игры (21.9): application/config/version в project.godot — единственное место (первый раздел
+## CHANGELOG.md — тот же, сверяет check_gd.py). Виден в окне настроек, уходит в game_ready и error.
+static func version() -> String:
+	return str(ProjectSettings.get_setting("application/config/version", ""))
+
+
 ## Игра загрузилась (меню на экране или, в первый запуск нового игрока, уровень — 20.6; YSDK.loading_ready): цель
-## game_ready один раз за запуск, boot — сколько
-## секунд от старта движка (от открытия страницы — load_done из оболочки).
+## game_ready один раз за запуск, boot — сколько секунд от старта движка (от открытия страницы — load_done из
+## оболочки), version — номер версии (21.9: в Метрике видно, сколько игроков уже на новой).
 func game_ready() -> void:
 	if _ready_sent:
 		return
 	_ready_sent = true
-	goal("game_ready", {"game_ready": {"boot": span(Time.get_ticks_msec() / 1000.0)}})
+	goal("game_ready", {"game_ready": {"boot": span(Time.get_ticks_msec() / 1000.0), "version": version()}})
+
+
+# --- Ошибки (21.9) --------------------------------------------------------------
+
+## Ошибка вида kind ("engine", "script", "shader") в месте where ("game.gd:120") с текстом text: цель error, если
+## такой ещё не было (вид и текст error_text) и ERROR_LIMIT не исчерпан. true — цель ушла (в журнал и Метрику).
+func report_error(kind: String, where: String, text: String) -> bool:
+	if errors_sent >= ERROR_LIMIT:
+		return false
+	var msg := error_text(where, text)
+	var key := kind + " " + msg
+	if msg.is_empty() or _error_keys.has(key):
+		return false
+	_error_keys[key] = true
+	errors_sent += 1
+	var ver := version()
+	goal("error", {"error": {ver if not ver.is_empty() else "?": {kind: msg}}})
+	return true
+
+
+## Текст в цели error: «место текст» одной строкой, пробелы схлопнуты, числа от 5 цифр (номера объектов, адреса —
+## у одной и той же ошибки разные) — «#», не длиннее ERROR_TEXT_MAX (обрезанный — с «…»).
+static func error_text(where: String, text: String) -> String:
+	var s := (where.strip_edges() + " " + text.strip_edges()).strip_edges()
+	s = RegEx.create_from_string("\\d{5,}").sub(s, "#", true)
+	s = RegEx.create_from_string("\\s+").sub(s, " ", true)
+	if s.length() > ERROR_TEXT_MAX:
+		s = s.left(ERROR_TEXT_MAX - 1) + "…"
+	return s
+
+
+## Главный поток: ошибки, накопленные ErrorLogger, — в цели error (ErrorLogger зовёт через call_deferred).
+func flush_errors() -> void:
+	if _logger == null:
+		return
+	for e: Dictionary in _logger.take():
+		report_error(e["kind"], e["where"], e["text"])
 
 
 # --- Попытка уровня -----------------------------------------------------------
@@ -230,3 +303,57 @@ func ad(kind: StringName, result: String) -> void:
 ## Итог запроса отзыва (YSDK, feedback): "sent", "closed" или причина отказа Яндекса (no_auth, game_rated, …).
 func review(result: String) -> void:
 	goal("review", {"review": result})
+
+
+## Ловец ошибок (21.9, Godot 4.5+). Методы Logger зовут из любого потока: здесь только очередь под мьютексом и один
+## отложенный вызов flush_errors на пачку; цели шлёт главный поток. print и push_error отсюда нельзя (Godot их не
+## пропустит — рекурсия).
+class ErrorLogger extends Logger:
+	## Вид ошибки в цели error по Logger.ErrorType; предупреждений здесь нет — их не шлём (ошибки JS страницы — "js").
+	const KINDS := {ERROR_TYPE_ERROR: "engine", ERROR_TYPE_SCRIPT: "script", ERROR_TYPE_SHADER: "shader"}
+	## Сколько ошибок держать до отложенного flush_errors (остальные этой пачки — мимо: целей всё равно не больше 5).
+	const QUEUE_MAX := 32
+
+	var _mutex := Mutex.new()
+	var _queue: Array[Dictionary] = []
+	var _scheduled: bool = false
+	var _target: WeakRef
+
+	func _init(target: Object) -> void:
+		_target = weakref(target)
+
+	func _log_message(_message: String, _error: bool) -> void:
+		pass  # обычный вывод (print, printerr) — не ошибки
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, error_type: int, script_backtraces: Array[ScriptBacktrace]) -> void:
+		var kind: String = KINDS.get(error_type, "")
+		if kind.is_empty():
+			return  # предупреждение
+		# Место: первый кадр скрипта, если стек есть (отладочная сборка или always_track_call_stacks), иначе — где
+		# сообщил движок (у ошибок GDScript это и есть файл скрипта).
+		var where: String = "%s:%d" % [file.get_file(), line] if not file.is_empty() else function
+		for bt: ScriptBacktrace in script_backtraces:
+			if bt != null and bt.get_frame_count() > 0:
+				where = "%s:%d" % [bt.get_frame_file(0).get_file(), bt.get_frame_line(0)]
+				break
+		var text: String = rationale if not rationale.is_empty() else code
+		_mutex.lock()
+		if _queue.size() < QUEUE_MAX:
+			_queue.append({"kind": kind, "where": where, "text": text})
+		var schedule := not _scheduled
+		_scheduled = true
+		_mutex.unlock()
+		if schedule:
+			var target: Object = _target.get_ref()
+			if target != null:
+				target.call_deferred(&"flush_errors")
+
+	## Забрать накопленные ошибки (главный поток); следующая ошибка снова позовёт flush_errors.
+	func take() -> Array[Dictionary]:
+		_mutex.lock()
+		var out := _queue
+		_queue = []
+		_scheduled = false
+		_mutex.unlock()
+		return out

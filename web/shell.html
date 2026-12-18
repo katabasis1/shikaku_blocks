@@ -87,7 +87,8 @@ body {
 // 0 — Метрика выключена: тег не грузится, цели никуда не уходят. Тег грузится с начала страницы, раньше движка:
 // так видны и те, кто ушёл, не дождавшись загрузки. Цели игры приходят через window.ShikakuMetrika.goal
 // (autoload/analytics.gd), оболочка сама шлёт load_done (сколько секунд от открытия страницы до старта движка)
-// и load_error. Проверка без браузера — tools/check_shell.py.
+// и load_error, а после старта — ошибки JS страницы целью error (21.9, M.jsError). Проверка без браузера —
+// tools/check_shell.py.
 var METRIKA_ID = 113726044;
 (function (w, d) {
 	var M = { id: METRIKA_ID, done: false };
@@ -107,15 +108,49 @@ var METRIKA_ID = 113726044;
 		var p = w.performance;
 		return (p && typeof p.now === 'function' ? p.now() : Date.now() - t0) / 1000;
 	};
-	// Цель name с параметрами params (объект или JSON-строка из игры). false — счётчика нет.
+	// Ошибки (21.9): цель error шлют игра (Analytics.report_error — ошибки движка, скриптов, шейдеров) и страница
+	// (M.jsError — ошибки JS после старта). Одинаковые — один раз, всего за запуск не больше ERROR_LIMIT: счёт общий
+	// для игры и страницы. ERROR_LIMIT и ERROR_TEXT_MAX — те же, что в autoload/analytics.gd (сверяет check_shell.py).
+	var ERROR_LIMIT = 5;
+	var ERROR_TEXT_MAX = 140;
+	var seenErrors = {};
+	M.errors = 0;
+	M.version = '';
+	// Номер версии игры (Analytics при старте) — ключ в параметрах ошибок JS, как у ошибок игры.
+	M.setVersion = function (v) { M.version = String(v || ''); };
+	// Пропустить цель error с параметрами p: такой ещё не было и лимит не исчерпан.
+	function errorAllowed(p) {
+		var key = '';
+		try { key = JSON.stringify(p) || ''; } catch (e) { key = String(p); }
+		if (M.errors >= ERROR_LIMIT || seenErrors[key]) { return false; }
+		seenErrors[key] = true;
+		M.errors += 1;
+		return true;
+	}
+	// Цель name с параметрами params (объект или JSON-строка из игры). false — счётчика нет (или error — повтор,
+	// лимит исчерпан).
 	M.goal = function (name, params) {
 		if (!M.id) { return false; }
 		var p = params;
 		if (typeof p === 'string') {
 			try { p = p ? JSON.parse(p) : undefined; } catch (e) { p = undefined; }
 		}
+		if (String(name) === 'error' && !errorAllowed(p)) { return false; }
 		try { w.ym(M.id, 'reachGoal', String(name), p); } catch (e) { return false; }
 		return true;
+	};
+	// Текст ошибки — как Analytics.error_text в игре: одной строкой, числа от 5 цифр — «#», не длиннее ERROR_TEXT_MAX.
+	M.errorText = function (text) {
+		var s = String(text || '').replace(/\d{5,}/g, '#').replace(/\s+/g, ' ').trim();
+		return s.length > ERROR_TEXT_MAX ? s.slice(0, ERROR_TEXT_MAX - 1) + '\u2026' : s;
+	};
+	// Ошибка JS страницы (скрипт запуска, после старта): цель error {error: {версия: {js: текст}}}.
+	M.jsError = function (text) {
+		var s = M.errorText(text);
+		if (!s) { return false; }
+		var info = {};
+		info[M.version || '?'] = { js: s };
+		return M.goal('error', { error: info });
 	};
 	// Итог загрузки из скрипта запуска (один раз): движок стартовал или нет (kind — 'start' / 'features').
 	M.loaded = function (ok, kind) {
@@ -388,15 +423,32 @@ const engine = new Engine(GODOT_CONFIG);
 		return /CompileError|LinkError|RuntimeError|RangeError/.test(name)
 			|| /wasm|webassembly|out of memory|memory|abort/i.test(msg);
 	}
+	// После старта (21.9) необработанные ошибки JS — в Метрику целью error (ShikakuMetrika.jsError: без повторов,
+	// общий с игрой лимит), с местом «файл:строка». «Script error.» без подробностей — от скриптов с другого адреса
+	// (SDK Яндекса, реклама): ни места, ни текста — не шлём.
+	let running = false;
+	function reportJs(text, file, line) {
+		const m = window.ShikakuMetrika;
+		text = String(text || '');
+		if (!running || !m || typeof m.jsError !== 'function' || !text || /^Script error\.?$/i.test(text)) { return; }
+		const name = file ? String(file).split(/[?#]/)[0].split('/').pop() : '';
+		m.jsError(name ? name + (line ? ':' + line : '') + ' ' + text : text);
+	}
 	if (typeof window.addEventListener === 'function') {
 		window.addEventListener('unhandledrejection', function (e) {
 			const r = e && e.reason;
-			note((r && (r.name ? r.name + ': ' : '') + (r.message || r)) || r);
-			if (!settled && fatal(r)) { bootFailed(r, 'wasm'); }
+			const text = (r && (r.name ? r.name + ': ' : '') + (r.message || r)) || r;
+			note(text);
+			if (!settled && fatal(r)) { bootFailed(r, 'wasm'); } else { reportJs(text); }
 		});
 		window.addEventListener('error', function (e) {
-			note(e && (e.message || (e.error && e.error.message)));
-			if (!settled && e && fatal(e.error || e.message)) { bootFailed(e.error || new Error(e.message), 'wasm'); }
+			const text = e && (e.message || (e.error && e.error.message));
+			note(text);
+			if (!settled && e && fatal(e.error || e.message)) {
+				bootFailed(e.error || new Error(e.message), 'wasm');
+			} else if (e) {
+				reportJs(text, e.filename, e.lineno);
+			}
 		});
 	}
 	let loadedAt = 0;
@@ -422,6 +474,7 @@ const engine = new Engine(GODOT_CONFIG);
 		engine.startGame(opts).then(function () {
 			if (settled) { return; }
 			settled = true;
+			running = true;
 			hide();
 			loaded(true);
 		}, function (err) {

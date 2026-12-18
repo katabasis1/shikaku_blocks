@@ -16,6 +16,11 @@
    reachGoal, испорченный JSON — цель без параметров; итог загрузки один раз: load_done / load_error с интервалом
    секунд; интервалы — те же, что Analytics.SPAN_EDGES (autoload/analytics.gd). Скрипт запуска сообщает итог:
    старт — load_done, ошибка — load_error start, нет функций браузера — load_error features.
+6. Ошибки (21.9): после старта необработанные ошибки JS и отклонённые обещания уходят в ShikakuMetrika.jsError
+   с местом «файл:строка» (до старта и после неудачного запуска — нет, «Script error.» без подробностей — нет);
+   jsError шлёт цель error {версия: {js: текст}} (текст одной строкой, числа от 5 цифр — «#», не длиннее
+   ERROR_TEXT_MAX); цели error игры и страницы — без повторов и не больше ERROR_LIMIT за запуск, общим счётом;
+   ERROR_LIMIT и ERROR_TEXT_MAX — те же, что в autoload/analytics.gd.
 """
 import json
 import os
@@ -48,6 +53,7 @@ function run(scenario, lang, sw) {
   const els = { status: el('status'), bar: el('bar'), fill: el('fill'), notice: el('notice') };
   els.bar.cls.add('unknown');
   const listeners = {};
+  const winL = {};
   const timers = [];
   let progress = null, settle = null;
   const store = {};
@@ -60,10 +66,13 @@ function run(scenario, lang, sw) {
     document: { getElementById: (id) => els[id], addEventListener: (t, f) => { listeners[t] = f; } },
     navigator: nav,
     window: { location: { reload: () => { ctx.reloaded = true; } },
+              addEventListener: (t, f) => { (winL[t] = winL[t] || []).push(f); },
               sessionStorage: sw && sw.noStorage ? null : { getItem: (k) => (k in store ? store[k] : null),
                                                              setItem: (k, v) => { store[k] = String(v); } },
-              ShikakuMetrika: { loaded: (ok, kind) => { ctx.metrika.push([ok, kind || '']); } } },
+              ShikakuMetrika: { loaded: (ok, kind) => { ctx.metrika.push([ok, kind || '']); },
+                                jsError: (t) => { ctx.jsErrors.push(t); return true; } } },
     metrika: [],
+    jsErrors: [],
     setTimeout: (f) => timers.push(f),
     console: { error: () => {} },
     Promise,
@@ -76,7 +85,8 @@ function run(scenario, lang, sw) {
   };
   const body = (sw ? srcSw : src).replace(/^[\s\S]*?<script>\s*/m, '');
   new Function(...Object.keys(ctx), body)(...Object.values(ctx));
-  return { els, listeners, timers, ctx, store, progress: (c, t) => progress(c, t), settle: () => settle };
+  const fire = (t, ev) => (winL[t] || []).forEach((f) => f(ev));
+  return { els, listeners, timers, ctx, store, fire, progress: (c, t) => progress(c, t), settle: () => settle };
 }
 // Скрипт Метрики из <head> (16.1) с заглушками window / document; perf — performance.now() в мс (null — нет).
 function runHead(src, perf) {
@@ -148,12 +158,42 @@ const flush = () => new Promise((r) => setImmediate(r));
   out.spans = [0, 2.99, 3, 59.9, 60, 299.99, 300, 1000].map((x) => M.span(x));
   h = runHead(headOn, null);
   out.no_perf = [typeof h.w.ShikakuMetrika.seconds(), h.w.ShikakuMetrika.seconds() >= 0];
+  // Ошибки JS страницы (21.9): до старта — нет, после — с местом; «Script error.» — нет; неудачный запуск — нет.
+  r = run('ok', 'ru');
+  const jsErr = (msg, file, line, error) => ({ message: msg, filename: file, lineno: line, error });
+  r.fire('error', jsErr('TypeError: early', 'https://x/index.js', 3));
+  r.settle().ok(); await flush();
+  r.fire('error', jsErr('TypeError: a is null', 'https://games.s3.yandex.net/618566/index.js?v=2', 42));
+  r.fire('error', jsErr('Script error.', '', 0));
+  r.fire('unhandledrejection', { reason: new Error('boom') });
+  r.fire('error', jsErr('RuntimeError: memory access out of bounds', 'https://x/index.wasm', 7,
+                        { name: 'RuntimeError', message: 'memory access out of bounds' }));
+  out.js_running = [r.ctx.jsErrors, r.ctx.metrika, r.els.status.cls.has('failed')];
+  r = run('ok', 'ru');
+  r.settle().bad(new Error('boom')); await flush();
+  r.fire('error', jsErr('TypeError: later', 'https://x/index.js', 5));
+  out.js_failed = r.ctx.jsErrors;
+  // Цель error (21.9): версия из игры, текст одной строкой, повтор — нет, всего не больше ERROR_LIMIT (общий счёт).
+  h = runHead(headOn, 2000);
+  const E = h.w.ShikakuMetrika;
+  const before = [E.jsError('x')];
+  E.setVersion('1.2.3');
+  const g = '{"error":{"1.2.3":{"script":"game.gd:5 Invalid call"}}}';
+  out.err_sent = before.concat([E.jsError('a  b\n\tc 1234567 42'), E.jsError('a b c 7654321 42'), E.goal('error', g),
+                                E.goal('error', g), E.jsError(''), E.goal('hint', { hint: { L0001: 'free' } }),
+                                E.jsError('third'), E.jsError('fourth'), E.goal('error', '{"error":{"1.2.3":{"engine":"x"}}}')]);
+  out.err_calls = h.calls().slice(1);
+  out.err_count = E.errors;
+  out.err_text = [E.errorText('y'.repeat(300)).length, E.errorText('y'.repeat(300)).slice(-1), E.errorText('  q  ')];
+  h = runHead(headOff, 1000);
+  out.err_off = [h.w.ShikakuMetrika.jsError('x'), h.calls().length];
   console.log(JSON.stringify(out));
 })();
 """
 
 
 TEST_ID = 12345678  # номер счётчика для проверки ветки «Метрика включена»
+ERROR_TEXT_MAX = 140  # длина текста ошибки (21.9); сверяется с оболочкой и autoload/analytics.gd
 
 
 def check_metrika(out: dict) -> list:
@@ -187,6 +227,36 @@ def check_metrika(out: dict) -> list:
         bad.append("Метрика: интервалы %s, ждали %s" % (out["spans"], spans))
     if out["no_perf"] != ["number", True]:
         bad.append("Метрика без performance.now: %s" % out["no_perf"])
+    return bad
+
+
+def check_errors(out: dict) -> list:
+    """Ошибки (21.9): ошибки JS после старта — в jsError; цель error — версия, текст, без повторов, лимит."""
+    bad = []
+    js = ["index.js:42 TypeError: a is null", "Error: boom", "index.wasm:7 RuntimeError: memory access out of bounds"]
+    if out["js_running"] != [js, [[True, ""]], False]:
+        bad.append("ошибки JS после старта: %s, ждали %s (без «early» и «Script error.», запуск удачный)"
+                   % (out["js_running"], js))
+    if out["js_failed"] != []:
+        bad.append("ошибки JS после неудачного запуска ушли в Метрику: %s" % out["js_failed"])
+    # x до версии ('?'), "a b c #" (второй — повтор после замены чисел), ошибка игры, её повтор, пустая, hint,
+    # third, fourth (пятая error), шестая error — сверх лимита.
+    sent = [True, True, False, True, False, False, True, True, True, False]
+    if out["err_sent"] != sent:
+        bad.append("цель error: отправлено %s, ждали %s" % (out["err_sent"], sent))
+    expect = [[TEST_ID, "reachGoal", "error", {"error": {"?": {"js": "x"}}}],
+              [TEST_ID, "reachGoal", "error", {"error": {"1.2.3": {"js": "a b c # 42"}}}],
+              [TEST_ID, "reachGoal", "error", {"error": {"1.2.3": {"script": "game.gd:5 Invalid call"}}}],
+              [TEST_ID, "reachGoal", "hint", {"hint": {"L0001": "free"}}],
+              [TEST_ID, "reachGoal", "error", {"error": {"1.2.3": {"js": "third"}}}],
+              [TEST_ID, "reachGoal", "error", {"error": {"1.2.3": {"js": "fourth"}}}]]
+    got = [[a for a in c if a is not None] for c in out["err_calls"]]
+    if got != expect or out["err_count"] != 5:
+        bad.append("цель error: вызовы %s (ошибок %s), ждали %s (5)" % (got, out["err_count"], expect))
+    if out["err_text"] != [ERROR_TEXT_MAX, "\u2026", "q"]:
+        bad.append("текст ошибки: %s, ждали [%d, '…', 'q']" % (out["err_text"], ERROR_TEXT_MAX))
+    if out["err_off"] != [False, 0]:
+        bad.append("ошибка JS с METRIKA_ID = 0: %s (ждали без целей)" % out["err_off"])
     return bad
 
 
@@ -237,6 +307,16 @@ def main() -> int:
             [int(x) for x in edges_gd.group(1).split(",")]:
         problems.append("интервалы секунд в оболочке (SPAN_EDGES) и в autoload/analytics.gd (SPAN_EDGES) разные: %s / %s"
                         % (edges_js and edges_js.group(1), edges_gd and edges_gd.group(1)))
+    # Ошибки (21.9): лимит целей error и длина текста — одни в оболочке и в игре.
+    for const in ("ERROR_LIMIT", "ERROR_TEXT_MAX"):
+        js_c = re.search(r"var %s = (\d+);" % const, html)
+        gd_c = re.search(r"const %s := (\d+)" % const, an)
+        if not js_c or not gd_c or js_c.group(1) != gd_c.group(1):
+            problems.append("%s в оболочке и в autoload/analytics.gd разные: %s / %s"
+                            % (const, js_c and js_c.group(1), gd_c and gd_c.group(1)))
+        elif const == "ERROR_TEXT_MAX" and int(js_c.group(1)) != ERROR_TEXT_MAX:
+            problems.append("ERROR_TEXT_MAX = %s, а check_shell.py ждёт %d — поправьте ERROR_TEXT_MAX здесь"
+                            % (js_c.group(1), ERROR_TEXT_MAX))
     runner = shutil.which("node") or shutil.which("bun")
     if not runner:
         print("node / bun не найдены — проверка скрипта пропущена")
@@ -289,8 +369,9 @@ def main() -> int:
                 if out[name] != exp:
                     problems.append("итог загрузки в Метрику (%s): %s, ждали %s" % (name, out[name], exp))
             problems.extend(check_metrika(out))
+            problems.extend(check_errors(out))
             print("скрипт оболочки (%s): полоса %s, ошибки ru / en / tr, нет функций браузера, сервис-воркер"
-                  " (5 случаев), Метрика (выключена / включена, цели, итог загрузки) — %s"
+                  " (5 случаев), Метрика (выключена / включена, цели, итог загрузки, ошибки JS и цель error) — %s"
                   % (os.path.basename(runner), " → ".join(x for x in out["known"] if isinstance(x, str) and "%" in x),
                      "ок" if not problems else "см. ниже"))
     print("подстановки: %s" % ", ".join(sorted(found)))

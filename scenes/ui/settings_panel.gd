@@ -25,6 +25,8 @@ extends Control
 ## входа, после входа сразу окно оценки (отказался от входа — таблетка возвращается). Таблетка сразу прячется: второй
 ## раз за сессию Яндекс окно не покажет. Ответ canReview и вход приходят после старта — пока окно открыто, видимость
 ## следует за YSDK.review_availability_changed. Сама игра просит оценку после победы на уровнях 11–15 (YSDK).
+## Номер версии (21.9): мелко внизу экрана под карточкой, «v1.0.0» (Analytics.version — application/config/version),
+## и в настройках, и в паузе — игрок назовёт его в отзыве, а ошибки в Метрике приходят под тем же номером.
 
 ## Окно закрыто: «Готово» / «Продолжить» / Esc.
 signal closed
@@ -75,6 +77,7 @@ static var dev_tools: bool = OS.is_debug_build()
 @onready var reset_button: PillButton = %ResetButton
 @onready var cancel_reset_button: PillButton = %CancelResetButton
 @onready var confirm_reset_button: PillButton = %ConfirmResetButton
+@onready var version_label: Label = %VersionLabel
 
 var mode: int = Mode.SETTINGS
 
@@ -99,6 +102,7 @@ func _ready() -> void:
 	card.resized.connect(_on_card_resized)
 	title_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	title_label.gui_input.connect(_on_title_input)
+	version_label.text = "v" + Analytics.version()
 
 
 ## Показывает окно в режиме Mode.SETTINGS или Mode.PAUSE.

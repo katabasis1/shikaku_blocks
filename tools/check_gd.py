@@ -11,6 +11,7 @@
 project.godot: скрипты автозагрузок, главная сцена / иконка / тема, файлы
 переводов, пустое поле Locale → Test (оно задаётся только для проверки en / tr
 в редакторе); .gdignore в docs/ и music_src/. PROGRESS.md не больше 40 КБ (20.0c).
+Версия (21.9): config/version — X.Y.Z, первый раздел CHANGELOG.md — тот же номер.
 JuiceConfig (14.8a): каждое число — ровно в одном из списков OFF и
 KEEP_ON_OFF, тип значения в OFF — как у числа.
 Вывод типа (var x := …): в выражении нет значения без типа (поле словаря
@@ -238,6 +239,23 @@ if m and m.group(1).strip():
     problem("project.godot", 0, "Locale → Test = \"%s\": выпуск будет всегда на этом языке — очистите поле перед экспортом"
             % m.group(1).strip())
 
+# Номер версии (21.9): application/config/version — X.Y.Z (его видят игроки внизу окна настроек, он уходит в цели
+# game_ready и error), первый раздел CHANGELOG.md («## X.Y.Z — …», новые сверху) — тот же номер. Подняли номер —
+# допишите раздел; дописали раздел новой версии — поднимите номер.
+sec = re.search(r"\[application\](.*?)(?=\n\[|\Z)", proj, re.S)
+m = re.search(r'^config/version="([^"]*)"', sec.group(1) if sec else "", re.M)
+version = m.group(1) if m else ""
+if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    problem("project.godot", 0, "config/version = \"%s\": нужен номер версии X.Y.Z (Analytics.version, 21.9)" % version)
+_changelog = ROOT / "CHANGELOG.md"
+if not _changelog.is_file():
+    problem("CHANGELOG.md", 0, "нет файла — список изменений по версиям (21.9)")
+else:
+    m = re.search(r"^## +v?(\d+\.\d+\.\d+)", _changelog.read_text(encoding="utf-8"), re.M)
+    if not m or m.group(1) != version:
+        problem("CHANGELOG.md", 0, "первый раздел — %s, а config/version в project.godot — %s: номер версии в игре и "
+                "в списке изменений должен совпадать" % (m.group(1) if m else "не найден", version or "не задан"))
+
 # Папки вне сборки: без .gdignore Godot импортирует их картинки (docs/ — ~10 МБ стиль-кадров), а экспорт
 # all_resources берёт их в веб-сборку. 02.10 docs/.gdignore потерялся при загрузке проекта в Pod.
 for folder in ("docs", "music_src"):
@@ -443,7 +461,8 @@ for srel, info in scripts.items():
     for m in re.finditer(r"(?<![\w.])(\w+)\.emit\(", code):
         if m.group(1) not in own:
             problem(srel, line_of(code, m.start()), "%s.emit(): сигнал не объявлен" % m.group(1))
-    for m in re.finditer(r"(?<![\w.$%@])(_\w+)\s*\(", code):
+    # «func _x(» — объявление, не вызов (21.9: методы внутреннего класса, например Logger._log_error в Analytics).
+    for m in re.finditer(r"(?<![\w.$%@])(?<!func )(_\w+)\s*\(", code):
         if m.group(1) not in own and m.group(1) not in ("_init",):
             problem(srel, line_of(code, m.start()), "%s(): функции нет в скрипте" % m.group(1))
 
