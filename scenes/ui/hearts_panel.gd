@@ -7,15 +7,19 @@ extends Control
 ##   «ПРОДОЛЖИТЬ / +1 СЕРДЦЕ» — зелёная таблетка 400×110; за рекламу — со значком рекламы в правом верхнем углу
 ##     (ad.png, как у подсказки за рекламу: MODERATION 4.5.1 — кнопка говорит, что это реклама и что за неё дают);
 ##   «ЗАНОВО» — светлая 400×80, а когда продолжить нельзя — главная (зелёная 400×110);
+##   «ПРОПУСТИТЬ УРОВЕНЬ» (21.3, PLAN 21.3) — светлая 400×80 со значком рекламы, только когда skip_offered: флаг
+##     skip_level, новый уровень основного пути, сердца на нём кончаются не в первый раз (флаг skip_after_outs),
+##     реклама есть. Досмотрел — следующий уровень открыт, у этого ни звёзд, ни очков (Game.skip_level);
 ##   «⌂ В меню» — ссылка CardLink, как в паузе (без неё из окна не уйти: пауза под ним не нажимается).
 ## Окно ничего не решает само: что предложить — offer_for (Game.hearts_offer по Hearts и YSDK), что делать после
 ## рекламы — after_ad. Правила — модель tools/hearts_model.py (строки W и D эталона tests/hearts_expected.txt).
 ## Пока идёт реклама (set_busy) кнопки выключены. Esc окно не закрывает: поле без сердец стоит, выбор — кнопками.
-## Звук клика у «Продолжить» и «В меню» играет окно, у «Заново» — Game (как у кнопки «Заново» в игре).
+## Звук клика у «Продолжить», «Пропустить уровень» и «В меню» играет окно, у «Заново» — Game (как у кнопки «Заново» в игре).
 
 signal continue_pressed
 signal restart_pressed
 signal home_pressed
+signal skip_pressed
 
 ## Что предложить: AD — продолжить за рекламу; FREE — рекламы нет, бесплатное продолжение ещё можно (флаг
 ## revive_free_on_fail, раз за попытку); NO_AD — рекламы нет и бесплатного нет; LIMIT — возрождения исчерпаны
@@ -30,6 +34,8 @@ enum After { REVIVE, NOTE_CLOSED, FREE, NOTE_FAILED }
 ## Пояснения после рекламы (переводятся при показе).
 const NOTE_CLOSED := "Сердце дают, если досмотреть рекламу до конца"  # msgid
 const NOTE_FAILED := "Реклама не загрузилась. Попробуй ещё раз или начни заново"  # msgid
+## Закрыл рекламу за пропуск раньше награды (21.3).
+const NOTE_SKIP_CLOSED := "Уровень пропускается, если досмотреть рекламу до конца"  # msgid
 ## «Заново»: второстепенная (есть «Продолжить») и главная (нет) — размер; шрифт второстепенной.
 const RESTART_MINOR := Vector2(400.0, 80.0)
 const RESTART_MAIN := Vector2(400.0, 110.0)
@@ -46,6 +52,8 @@ const BADGE_ROUND := 0.6
 @onready var continue_button: PillButton = %ContinueButton
 @onready var ad_badge: TextureRect = %ContinueAdBadge
 @onready var restart_button: PillButton = %RestartButton
+@onready var skip_button: PillButton = %SkipButton
+@onready var skip_badge: TextureRect = %SkipAdBadge
 @onready var home_button: Button = %HomeButton
 
 var offer: int = Offer.AD
@@ -53,6 +61,8 @@ var offer: int = Offer.AD
 var busy := false
 ## Пояснение вместо обычного (msgid; "" — обычное по предложению).
 var note := ""
+## Кнопка «Пропустить уровень» есть (21.3).
+var skip := false
 
 
 func _ready() -> void:
@@ -60,10 +70,12 @@ func _ready() -> void:
 	continue_button.pressed.connect(_on_continue_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
 	home_button.pressed.connect(_on_home_pressed)
+	skip_button.pressed.connect(_on_skip_pressed)
 	card.resized.connect(_on_card_resized)
-	ad_badge.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	SoftShadow.attach(ad_badge, BADGE_SHAPE, BADGE_ROUND, Vector2(0.0, CandyButton.BADGE_SHADOW_OFFSET),
-			CandyButton.BADGE_SHADOW_BLUR, CandyButton.BADGE_SHADOW_STRENGTH)
+	for badge: TextureRect in [ad_badge, skip_badge]:
+		badge.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		SoftShadow.attach(badge, BADGE_SHAPE, BADGE_ROUND, Vector2(0.0, CandyButton.BADGE_SHADOW_OFFSET),
+				CandyButton.BADGE_SHADOW_BLUR, CandyButton.BADGE_SHADOW_STRENGTH)
 
 
 ## Что предложить: возродиться нельзя (возрождения исчерпаны) — LIMIT; реклама есть — AD; нет — FREE, если
@@ -74,6 +86,13 @@ static func offer_for(can_revive: bool, ad_available: bool, can_free: bool) -> i
 	if ad_available:
 		return Offer.AD
 	return Offer.FREE if can_free else Offer.NO_AD
+
+
+## Предлагать «Пропустить уровень» (21.3): флаг skip_level (flag_on), уровень — новый уровень основного пути
+## (frontier: не пройден, не задача дня, не «Лаборатория»), сердца на нём кончились уже outs раз в этой сессии — не
+## меньше after_outs (флаг skip_after_outs), реклама за награду есть (без неё пропуска нет: он только за рекламу).
+static func skip_offered(flag_on: bool, frontier: bool, outs: int, after_outs: int, ad_available: bool) -> bool:
+	return flag_on and frontier and outs >= maxi(after_outs, 1) and ad_available
 
 
 ## Реклама за сердце закончилась: rewarded — награда пришла, result — YSDK.last_ad_result ("rewarded", "closed",
@@ -99,10 +118,11 @@ static func offer_text(o: int) -> String:
 	return "Продолжений на этом уровне больше нет. Начни заново — с полными сердцами"  # msgid
 
 
-## Показать окно: предложение as_offer, сердец на попытку n_hearts (все пустые).
-func open(as_offer: int, n_hearts: int) -> void:
+## Показать окно: предложение as_offer, сердец на попытку n_hearts (все пустые); can_skip — есть «Пропустить уровень».
+func open(as_offer: int, n_hearts: int, can_skip := false) -> void:
 	busy = false
 	note = ""
+	skip = can_skip
 	hearts_row.custom_minimum_size = HeartsBar.row_size(n_hearts)
 	hearts_row.show_hearts(0, n_hearts)
 	hearts_row.visible = n_hearts > 0
@@ -120,6 +140,12 @@ func close() -> void:
 ## Сменить предложение в открытом окне (реклама не показалась, бесплатное взяли).
 func set_offer(as_offer: int) -> void:
 	offer = as_offer
+	_sync()
+
+
+## Есть ли «Пропустить уровень» (реклама пропала — кнопка уходит).
+func set_skip(on: bool) -> void:
+	skip = on
 	_sync()
 
 
@@ -150,8 +176,10 @@ func _sync() -> void:
 		restart_button.add_theme_font_size_override(&"font_size", MINOR_FONT)
 	else:
 		restart_button.remove_theme_font_size_override(&"font_size")
+	skip_button.visible = skip
 	continue_button.disabled = busy
 	restart_button.disabled = busy
+	skip_button.disabled = busy
 	home_button.disabled = busy
 	_update_texts()
 
@@ -195,6 +223,13 @@ func _on_home_pressed() -> void:
 		return
 	Audio.play(Audio.CLICK)
 	home_pressed.emit()
+
+
+func _on_skip_pressed() -> void:
+	if busy or not skip:
+		return
+	Audio.play(Audio.CLICK)
+	skip_pressed.emit()
 
 
 func _on_card_resized() -> void:

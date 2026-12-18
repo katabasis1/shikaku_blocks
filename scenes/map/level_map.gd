@@ -28,7 +28,7 @@ var star_shadow: TexShadow
 
 func _ready() -> void:
 	star_shadow = TexShadow.attach(star, Vector2.ZERO, 0.0, HudHeader.STAR_SHADOW, HudHeader.STAR_SHADOW_ALPHA)
-	path.setup(GameState.level, GameState.level_stars)
+	path.setup(GameState.level, GameState.level_stars, GameState.level_skipped)
 	path.level_pressed.connect(open_level)
 	path.level_locked.connect(_on_locked)
 	home_button.pressed.connect(go_home)

@@ -57,6 +57,12 @@ msgstr "Canı almak için reklamı sonuna kadar izle"
 msgid "Реклама не загрузилась. Попробуй ещё раз или начни заново"
 msgstr "Reklam yüklenmedi. Tekrar dene ya da baştan başla"
 
+msgid "ПРОПУСТИТЬ УРОВЕНЬ"
+msgstr "SEVİYEYİ ATLA"
+
+msgid "Уровень пропускается, если досмотреть рекламу до конца"
+msgstr "Seviyeyi atlamak için reklamı sonuna kadar izle"
+
 msgid "Подсказка откроется после просмотра рекламы"
 msgstr "İpucu için reklamı izle"
 

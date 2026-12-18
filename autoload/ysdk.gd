@@ -43,6 +43,11 @@ const DEFAULT_HEARTS := 3
 const DEFAULT_HEARTS_FROM_LEVEL := 4
 const DEFAULT_REVIVE_MAX := 3
 const DEFAULT_REVIVE_FREE_ON_FAIL := 1
+## «Пропустить уровень» за рекламу (21.3, PLAN 21.3): кнопка в окне «Сердца закончились» (1 / 0) — с какого раза, как
+## сердца на этом уровне кончились (в этой сессии, за все попытки; 2 — не в первый раз). Только новый уровень
+## основного пути (GameState.level), не задача дня и не «Лаборатория»; уровень без звёзд и очков открывает следующий.
+const DEFAULT_SKIP_LEVEL := 1
+const DEFAULT_SKIP_AFTER_OUTS := 2
 ## Пределы флагов Remote Config (16.2a): значение вне пределов прижимается к краю, не число — значение по умолчанию.
 const FLAG_FROM_LEVEL_MIN := 1
 const FLAG_FROM_LEVEL_MAX := 1000
@@ -52,6 +57,7 @@ const FLAG_FIRST_AFTER_MS_MAX := 3600000
 const FLAG_FREE_HINTS_MAX := 5
 const FLAG_HEARTS_MAX := 5
 const FLAG_REVIVE_MAX := 10
+const FLAG_SKIP_AFTER_OUTS_MAX := 10
 ## Сама игра просит оценку в момент победы на уровнях REVIEW_FROM_LEVEL..REVIEW_TO_LEVEL (12.10b: было 5–7 — слишком
 ## рано, игрок ещё не втянулся). Раньше — только кнопка «Оценить игру» в настройках (после обучения).
 const REVIEW_FROM_LEVEL := 11
@@ -286,6 +292,8 @@ var _hearts: int = DEFAULT_HEARTS
 var _hearts_from_level: int = DEFAULT_HEARTS_FROM_LEVEL
 var _revive_max: int = DEFAULT_REVIVE_MAX
 var _revive_free_on_fail: bool = DEFAULT_REVIVE_FREE_ON_FAIL != 0
+var _skip_level: bool = DEFAULT_SKIP_LEVEL != 0
+var _skip_after_outs: int = DEFAULT_SKIP_AFTER_OUTS
 var flags_ready: bool = false
 ## Запрос оценки (requestReview) в этой сессии ушёл: Яндекс даёт один. Гостю (ответ NO_AUTH) окна не было — запрос
 ## не потрачен, флаг снимается.
@@ -772,6 +780,17 @@ func revive_free_on_fail() -> bool:
 	return _revive_free_on_fail
 
 
+## «Пропустить уровень» за рекламу в окне «Сердца закончились» (флаг skip_level, 21.3).
+func skip_level() -> bool:
+	return _skip_level
+
+
+## С какого раза, как сердца на уровне кончились (в сессии), предлагать пропуск (флаг skip_after_outs, 21.3): 1 — сразу,
+## 2 — не в первый раз.
+func skip_after_outs() -> int:
+	return _skip_after_outs
+
+
 ## Один запрос за сессию; запомнится (GameState.review_prompted) по ответу — событие review. true — запрос ушёл.
 func _request_review() -> bool:
 	if not is_available or _bridge == null or _review_requested_this_session:
@@ -833,6 +852,8 @@ static func flag_defaults() -> Dictionary:
 		"hearts_from_level": str(DEFAULT_HEARTS_FROM_LEVEL),
 		"revive_max": str(DEFAULT_REVIVE_MAX),
 		"revive_free_on_fail": str(DEFAULT_REVIVE_FREE_ON_FAIL),
+		"skip_level": str(DEFAULT_SKIP_LEVEL),
+		"skip_after_outs": str(DEFAULT_SKIP_AFTER_OUTS),
 	}
 
 
@@ -863,4 +884,6 @@ func _apply_flags(data: Variant) -> void:
 			FLAG_FROM_LEVEL_MIN, FLAG_FROM_LEVEL_MAX)
 	_revive_max = flag_int(flags, "revive_max", DEFAULT_REVIVE_MAX, 0, FLAG_REVIVE_MAX)
 	_revive_free_on_fail = flag_int(flags, "revive_free_on_fail", DEFAULT_REVIVE_FREE_ON_FAIL, 0, 1) != 0
+	_skip_level = flag_int(flags, "skip_level", DEFAULT_SKIP_LEVEL, 0, 1) != 0
+	_skip_after_outs = flag_int(flags, "skip_after_outs", DEFAULT_SKIP_AFTER_OUTS, 1, FLAG_SKIP_AFTER_OUTS_MAX)
 	flags_ready = true

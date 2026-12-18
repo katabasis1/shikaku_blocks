@@ -23,7 +23,8 @@ const LEADERBOARD_MAX := 1 << 30
 ## v5: пройденные навыки обучения (tutorial, биты Tutorial.*).
 ## v6: ежедневная задача и серия (daily).
 ## v7: лучшее, что Яндекс принял в таблицы лидеров (leaderboard, 16.3), — сброс прогресса его не трогает.
-const SAVE_VERSION := 7
+## v8: пропущенные за рекламу уровни (level_skipped, 21.3) — список номеров.
+const SAVE_VERSION := 8
 ## Настройки устройства: хранятся отдельно от прогресса и в облако не уходят.
 const SETTINGS_PATH := "user://settings.cfg"
 ## Шины из default_bus_layout.tres (Audio создаёт их, если файла нет).
@@ -44,6 +45,9 @@ var level: int = 1
 var total_score: int = 0
 var level_stars: Dictionary = {}   # уровень -> лучшие звёзды (0..3)
 var level_best: Dictionary = {}    # уровень -> лучший результат (очки)
+## Пропущенные за рекламу уровни (21.3, PLAN 21.3): {уровень: true}. Пропуск открывает следующий уровень без звёзд и
+## очков; пройти пропущенный можно с карты — тогда он из списка уходит (complete_level). Меняется через skip_level().
+var level_skipped: Dictionary = {}
 ## Очки из сохранений до v3: там хранился только общий счёт, без разбивки по уровням.
 var legacy_score: int = 0
 ## Поколение прогресса: растёт при сбросе из настроек. Облачное сохранение
@@ -67,6 +71,9 @@ var leaderboard_sent: Dictionary = {}
 var daily_requested: bool = false
 ## Одноразовый запрос карты уровней (18.2) открыть уровень N (0 — нет: игра начнёт с GameState.level). Не сохраняется.
 var requested_level: int = 0
+## Сколько раз в этой сессии сердца кончились на уровне (21.3): {уровень: раз}, за все попытки. С флага
+## skip_after_outs окно «Сердца закончились» предлагает пропустить уровень (Game.can_offer_skip). Не сохраняется.
+var hearts_outs: Dictionary = {}
 
 var music_on: bool = true
 var sfx_on: bool = true
@@ -124,6 +131,7 @@ func complete_level(finished_level: int, stars: int, score: int) -> int:
 	if gain > 0:
 		level_best[finished_level] = score
 	level_stars[finished_level] = maxi(get_stars(finished_level), stars)
+	level_skipped.erase(finished_level)
 	if finished_level >= level:
 		level = finished_level + 1
 	_recount_total()
@@ -204,6 +212,35 @@ func note_leaderboard_sent(board: String, value: int) -> bool:
 
 func get_stars(for_level: int) -> int:
 	return int(level_stars.get(for_level, 0))
+
+
+## Пропустить уровень за рекламу (21.3): только первый непройденный (n == level) — открывается следующий, звёзд и
+## очков нет, уровень в списке пропущенных (карта рисует его без звёзд). true — пропущен.
+func skip_level(n: int) -> bool:
+	if n != level or n < 1:
+		return false
+	level_skipped[n] = true
+	level = n + 1
+	save_game()
+	progress_changed.emit()
+	return true
+
+
+## Уровень пропущен за рекламу и ещё не пройден.
+func is_skipped(n: int) -> bool:
+	return level_skipped.has(n) and get_stars(n) == 0
+
+
+## Сердца кончились на уровне n (21.3): сколько раз теперь в этой сессии.
+func note_hearts_out(n: int) -> int:
+	var times := int(hearts_outs.get(n, 0)) + 1
+	hearts_outs[n] = times
+	return times
+
+
+## Сколько раз в этой сессии сердца кончились на уровне n.
+func hearts_outs_of(n: int) -> int:
+	return int(hearts_outs.get(n, 0))
 
 
 ## Есть ли прогресс (20.6, PLAN 20.6): пройден хоть один уровень или задача дня (очки сохранений до v3 — тоже).
@@ -344,6 +381,7 @@ func get_save_data() -> Dictionary:
 		"legacy_score": legacy_score,
 		"level_stars": _dict_to_save(level_stars),
 		"level_best": _dict_to_save(level_best),
+		"level_skipped": _skipped_to_save(level_skipped),
 		"tutorial": tutorial,
 		"daily": {
 			"date": daily_last_date,
@@ -364,6 +402,7 @@ func apply_save_data(data: Dictionary) -> void:
 	legacy_score = p.legacy
 	level_stars = p.stars
 	level_best = p.best
+	level_skipped = p.skipped
 	tutorial = p.tutorial
 	daily_last_date = p.daily.date
 	daily_streak = p.daily.streak
@@ -416,6 +455,15 @@ func merge_save_data(data: Dictionary) -> bool:
 			level_best[lvl] = int(p.best[lvl])
 			changed = true
 	changed = _merge_daily(p.daily) or changed
+	# Пропущенные (21.3): объединение; пройденный на любом устройстве уровень из списка уходит.
+	for lvl in p.skipped:
+		if not level_skipped.has(lvl):
+			level_skipped[lvl] = true
+			changed = true
+	for lvl in level_skipped.keys():
+		if get_stars(lvl) > 0:
+			level_skipped.erase(lvl)
+			changed = true
 	if changed:
 		_recount_total()
 		save_game()
@@ -425,7 +473,7 @@ func merge_save_data(data: Dictionary) -> bool:
 
 ## Разбирает сохранение любой версии:
 ## { epoch: int, legacy: int, stars: {int: int}, best: {int: int}, tutorial: int, daily: Dictionary,
-##   sent: {String: int} } — до v7 sent пуст.
+##   sent: {String: int}, skipped: {int: true} } — до v7 sent пуст, до v8 — skipped.
 func _parse_save(data: Dictionary) -> Dictionary:
 	var version := int(data.get("version", 1))
 	var legacy := 0
@@ -451,6 +499,7 @@ func _parse_save(data: Dictionary) -> Dictionary:
 		"tutorial": skills,
 		"daily": _daily_from_save(data.get("daily", {})),
 		"sent": _sent_from_save(data.get("leaderboard", {})),
+		"skipped": _skipped_from_save(data.get("level_skipped", [])),
 	}
 
 
@@ -529,6 +578,25 @@ func _merge_daily(cloud: Dictionary) -> bool:
 	return changed
 
 
+## Пропущенные {12: true, 7: true} -> [7, 12] (в JSON — список номеров по возрастанию).
+static func _skipped_to_save(d: Dictionary) -> Array:
+	var res: Array = []
+	for k in d:
+		res.append(int(k))
+	res.sort()
+	return res
+
+
+## Список номеров из сохранения -> {уровень: true}; номера < 1, не числа и прочий мусор (старые версии) — мимо.
+static func _skipped_from_save(raw: Variant) -> Dictionary:
+	var res := {}
+	if raw is Array:
+		for v: Variant in raw:
+			if (v is int or v is float) and int(v) >= 1:
+				res[int(v)] = true
+	return res
+
+
 ## {int: int} -> {"1": 3, ...}: в JSON (облако) ключи бывают только строками.
 static func _dict_to_save(d: Dictionary) -> Dictionary:
 	var res := {}
@@ -585,6 +653,8 @@ func reset_progress() -> void:
 	legacy_score = 0
 	level_stars = {}
 	level_best = {}
+	level_skipped = {}
+	hearts_outs = {}
 	tutorial = 0
 	daily_last_date = ""
 	daily_streak = 0

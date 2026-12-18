@@ -6,7 +6,8 @@ extends Control
 ## звёзды, кольцо и замок рисует код. Пройденные — цвет блока по номеру (PASSED_AREAS, без зелёного), число с
 ## обводкой, под кружком три звезды (лучший результат); текущий (GameState.level) — крупнее, зелёный главного
 ## действия, с расходящимся кольцом; закрытые — AHEAD уровней выше текущего, белые полупрозрачные с замком. Между
-## кружками — дорога: пройденная часть ярче.
+## кружками — дорога: пройденная часть ярче. Пропущенный за рекламу (21.3, GameState.level_skipped) — белая «конфета»
+## (без замка, непрозрачная, с тенью), обводка числа SKIPPED_COLOR, под ним три пустые звезды: открыт, но не пройден.
 ## Рисуется в _draw только видимое окно прокрутки (уровней может быть больше тысячи — без узлов-детей).
 ## Касание: отпускание на том же кружке, а палец (мышь) за всё нажатие не ушёл дальше TAP_SLOP от точки нажатия
 ## на экране (иначе это прокрутка) — level_pressed(n) у открытого, level_locked(n) у закрытого (он вздрагивает).
@@ -76,6 +77,8 @@ const PASSED_TEX: Array[Texture2D] = [
 	preload("res://assets/icons/node_pink.png"),     # 12
 	preload("res://assets/icons/node_magenta.png"),  # 7
 ]
+## Пропущенный (21.3) — та же белая картинка, но непрозрачная; цвет — для обводки числа (лавандовый).
+const SKIPPED_COLOR := Color("#B7A6F2")
 ## Закрытый — белая картинка с непрозрачностью LOCKED_ALPHA (обводка тоже бледнеет: «ещё не твоё»), без тени.
 const LOCKED_TEX: Texture2D = preload("res://assets/icons/node_white.png")
 const LOCKED_ALPHA := 0.5
@@ -120,6 +123,8 @@ const SHAKE_PX := 9.0
 var current: int = 1
 var count: int = 1 + AHEAD
 var stars: Dictionary = {}
+## Пропущенные за рекламу (21.3): {уровень: true}; пройденный (звёзды есть) пропущенным не рисуется.
+var skipped: Dictionary = {}
 ## Уровень под мышью (0 — нет).
 var hovered: int = 0
 ## Фаза кольца текущего 0..1.
@@ -145,10 +150,11 @@ func _ready() -> void:
 	item_rect_changed.connect(queue_redraw)
 
 
-## current_ — GameState.level, stars_ — GameState.level_stars.
-func setup(current_: int, stars_: Dictionary) -> void:
+## current_ — GameState.level, stars_ — GameState.level_stars, skipped_ — GameState.level_skipped.
+func setup(current_: int, stars_: Dictionary, skipped_: Dictionary = {}) -> void:
 	current = maxi(1, current_)
 	stars = stars_
+	skipped = skipped_
 	count = current + AHEAD
 	custom_minimum_size = Vector2(0.0, total_height(count))
 	queue_redraw()
@@ -204,6 +210,11 @@ func state_of(n: int) -> State:
 	return State.PASSED if n < current else State.LOCKED
 
 
+## Пройденный уровень n пропущен за рекламу (21.3) и звёзд у него нет.
+func is_skipped(n: int) -> bool:
+	return state_of(n) == State.PASSED and skipped.has(n) and int(stars.get(n, 0)) == 0
+
+
 func diameter(n: int) -> float:
 	return CURRENT_D if n == current else NODE_D
 
@@ -215,6 +226,8 @@ func node_color(n: int) -> Color:
 		State.CURRENT:
 			return CURRENT_COLOR
 		State.PASSED:
+			if is_skipped(n):
+				return SKIPPED_COLOR
 			return Palette.color_for(PASSED_AREAS[(n - 1) % PASSED_AREAS.size()])
 	return Color(1.0, 1.0, 1.0, LOCKED_ALPHA)
 
@@ -225,7 +238,7 @@ func node_texture(n: int) -> Texture2D:
 		State.CURRENT:
 			return CURRENT_TEX
 		State.PASSED:
-			return PASSED_TEX[(n - 1) % PASSED_TEX.size()]
+			return LOCKED_TEX if is_skipped(n) else PASSED_TEX[(n - 1) % PASSED_TEX.size()]
 	return LOCKED_TEX
 
 

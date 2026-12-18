@@ -727,13 +727,15 @@ def block_colors():
     return [tuple(float(x) for x in c.split(",")) + (1.0,) for c in re.findall(r"Color\(([^)]*)\)", body)]
 
 
-def render_map(w=720, h=1280, current=12, score=2340, locale="ru", stars=None):
+def render_map(w=720, h=1280, current=12, score=2340, locale="ru", stars=None, skipped=None):
     """LevelMap: фон, MapPath в прокрутке (текущий на FOCUS_AT высоты окна, прокрутка в пределах карты), «потолок»
     Ceiling, счёт по центру верхнего ряда, «домой» — CandyButton в левом верхнем углу. MapPath._draw: дорога
     (пройденная часть ROAD_DONE, впереди ROAD_AHEAD), кружки сверху вниз — тень, губа, лицо, блик, число с
     обводкой; под пройденными — звёзды; закрытые — светлые с замком. Сглаживание — рисунок ×SS и уменьшение.
     Главы (19.5c, tools/chapters_model.py): зазор CHAPTER_GAP перед первым уровнем главы (MapPath.rise), плашка
-    главы между дорогой и кружками (MapPath._draw_banner), фон — тема главы посреди экрана (LevelMap.update_theme)."""
+    главы между дорогой и кружками (MapPath._draw_banner), фон — тема главы посреди экрана (LevelMap.update_theme).
+    skipped — пропущенные за рекламу (21.3, MapPath.is_skipped): пройденный без звёзд — белая картинка LOCKED_TEX
+    непрозрачная, с тенью, обводка числа — SKIPPED_COLOR, три пустые звезды."""
     import chapters_model
     cm = chapters_model.Model()
     B = {k: gd(MAP_GD, k) for k in ("BANNER_H", "BANNER_FONT", "BANNER_PAD", "BANNER_MIN_W", "BANNER_DEPTH",
@@ -755,6 +757,8 @@ def render_map(w=720, h=1280, current=12, score=2340, locale="ru", stars=None):
     palette = block_colors()
     passed = gd_list(MAP_GD, "PASSED_AREAS")
     stars = stars or {}
+    skipped = set(n for n in (skipped or ()) if n < current and int(stars.get(n, 0)) == 0)
+    skipped_col = gd_color(MAP_GD, "SKIPPED_COLOR")
     count = current + int(M["AHEAD"])
     total = M["PAD_TOP"] + M["PAD_BOTTOM"] + cm.rise(count)
     mh = max(float(h), total)
@@ -879,6 +883,8 @@ def render_map(w=720, h=1280, current=12, score=2340, locale="ru", stars=None):
             png_over(lock_src, c, d * M["LOCK_K"] * 256 / 240, M["LOCK_ALPHA"])
             continue
         col = C["CURRENT_COLOR"] if n == current else palette[int(passed[(n - 1) % len(passed)]) - 1]
+        if n in skipped:
+            col = skipped_col
         if n == current:
             g = M["PULSE_GROW"] * PULSE_SHOT
             ra = rad + g
@@ -889,7 +895,7 @@ def render_map(w=720, h=1280, current=12, score=2340, locale="ru", stars=None):
                 outline=ring, width=int(round(pw * SS))), (c[0] - ra - pw, c[1] - ra - pw, c[0] + ra + pw, c[1] + ra + pw))
         # Тень — круг SHADE ниже на SHADOW_K·Ø, кружок — картинка (диск 240/256 стороны), лицо выше на FACE_Y_K·Ø.
         circle((c[0], c[1] + d * M["SHADOW_K"]), rad, shade)
-        tex = current_tex if n == current else passed_tex[(n - 1) % len(passed_tex)]
+        tex = current_tex if n == current else (locked_tex if n in skipped else passed_tex[(n - 1) % len(passed_tex)])
         png_over(tex, c, d * M["NODE_PNG_K"])
         face = (c[0], c[1] - d * M["FACE_Y_K"])
         # Число: Nunito 1000, ужатие по DIGIT_ROOM_K, базовая линия ниже центра лица на DIGIT_BASE_K·размер.
@@ -1666,12 +1672,12 @@ def render_hearts_bar():
     return path, "сердце %.0f px, полоса портрета %.0f×%.0f, шагов %d" % (hs, bw, bh, len(cells))
 
 
-def render_hearts(offer="AD", w=720, h=1280, locale="ru", note=""):
+def render_hearts(offer="AD", w=720, h=1280, locale="ru", note="", skip=False):
     """HeartsPanel поверх игры (20.1b): затемнение Dim, карточка CandyCard как у паузы (ширина CARD_W, высота по
     содержимому от середины экрана), заголовок (ужимается — SettingsPanel.title_size), пустые сердца (HeartsBar,
     3 шт.), пояснение (по предложению или note — msgid NOTE_CLOSED / NOTE_FAILED), «ПРОДОЛЖИТЬ / +1 СЕРДЦЕ» (AD —
-    со значком ad.png, FREE — без), «ЗАНОВО» (второстепенная светлая или главная зелёная), «В меню».
-    Тень значка рекламы не рисуется."""
+    со значком ad.png, FREE — без), «ЗАНОВО» (второстепенная светлая или главная зелёная), skip — «ПРОПУСТИТЬ
+    УРОВЕНЬ» (21.3: светлая SkipButton со значком SkipAdBadge), «В меню». Тень значка рекламы не рисуется."""
     tr = po(locale)
     t = lambda s: tr.get(s, s) or s       # noqa: E731
     N = tscn_nodes(HEARTS_TSCN)
@@ -1700,7 +1706,9 @@ def render_hearts(offer="AD", w=720, h=1280, locale="ru", note=""):
     cont_w, cont_h = tscn_size(N["ContinueButton"])
     rw, rh = (gd(HEARTS_GD, "RESTART_MINOR") if cont else gd(HEARTS_GD, "RESTART_MAIN"))
     home_h = max(tscn_size(N["HomeButton"])[1], line_h(th("CardLink", "font_sizes", "font_size", 26)))
-    rows = [row_h, text_h] + ([cont_h] if cont else []) + [rh, home_h]
+    skip_w, skip_h = tscn_size(N["SkipButton"])
+    skip_fs = tscn_int(N["SkipButton"], "theme_override_font_sizes/font_size", int(gd(HEARTS_GD, "MINOR_FONT")))
+    rows = [row_h, text_h] + ([cont_h] if cont else []) + [rh] + ([skip_h] if skip else []) + [home_h]
     content_h = head_h + sum(rows) + sep * len(rows)
     card_h = max(-2 * float(N["Card"]["offset_top"]), pad_t + content_h + pad_b)
     cx0, cy0 = w / 2 - card_w / 2, h / 2 - card_h / 2
@@ -1732,9 +1740,16 @@ def render_hearts(offer="AD", w=720, h=1280, locale="ru", note=""):
     else:
         draw_pill_button(cv, (mid - rw / 2, y, rw, rh), t("ЗАНОВО"), "green")
     y += rh + sep
+    if skip:
+        bx = mid - skip_w / 2
+        draw_pill_button(cv, (bx, y, skip_w, skip_h), t("ПРОПУСТИТЬ УРОВЕНЬ"), "light", skip_fs)
+        b = N["SkipAdBadge"]
+        l, tp, r, bt = (float(b.get(k, 0.0)) for k in ("offset_left", "offset_top", "offset_right", "offset_bottom"))
+        sp.draw_png(cv, "ad", bx + skip_w + l, y + tp, r - l, bt - tp)
+        y += skip_h + sep
     draw_link(cv, mid, y + home_h / 2, home_h, t("В меню"), "home")
     return cv.image(), {"card": tuple(round(v) for v in card), "lines": len(lines),
-                        "title_size": panel_title_size(title)}
+                        "title_size": panel_title_size(title), "fits": cy0 >= 0 and cy0 + card_h <= h}
 
 
 # ---------------------------------------------------------------- всплывающие сообщения (13.5d)
@@ -1908,7 +1923,7 @@ def background_checks():
 
 def main(argv):
     every = not any(a in argv for a in ("--win", "--panels", "--toasts", "--menu", "--map", "--leaders", "--lab",
-                                        "--background", "--hearts", "--hearts-bar"))
+                                        "--background", "--hearts", "--hearts-bar", "--skip"))
     if every or "--background" in argv:
         lines, items = background_checks()
         for x in lines:
@@ -1994,6 +2009,24 @@ def main(argv):
             items.append((title, img))
             print("сердца %s %d×%d %s: %s" % (offer, w, h, loc, info))
         print(sheet(items, "G20_1b_hearts.png", scale=0.5))
+    if every or "--skip" in argv:
+        # 21.3: «Пропустить уровень» в окне «Сердца закончились» и пропущенный уровень на карте.
+        items = []
+        note_skip = gd_str(HEARTS_GD, "NOTE_SKIP_CLOSED")
+        for offer, w, h, loc, note, title in (("AD", 720, 1280, "ru", "", "AD + пропуск"),
+                                              ("LIMIT", 720, 1280, "en", "", "LIMIT + skip (en)"),
+                                              ("AD", 720, 1280, "tr", note_skip, "NOTE_SKIP_CLOSED (tr)"),
+                                              ("AD", 2276, 1280, "ru", "", "AD + пропуск, альбом 16:9")):
+            img, info = render_hearts(offer, w, h, locale=loc, note=note, skip=True)
+            items.append((title, img))
+            print("пропуск: сердца %s %d×%d %s: %s" % (offer, w, h, loc, info))
+        st = {n: 1 + (n * 7) % 3 for n in range(1, 12)}
+        for n in (7, 9, 10):
+            st.pop(n, None)
+        img, info = render_map(720, 1280, current=12, score=150 * 11 + 90, locale="ru", stars=st, skipped=(7, 9, 10))
+        items.append(("Карта: 7, 9, 10 пропущены", img))
+        print("пропуск: карта %s" % info)
+        print(sheet(items, "G21_3_skip.png", scale=0.5))
     if every or "--hearts-bar" in argv:
         path, info = render_hearts_bar()
         print("полоса сердец: " + info)

@@ -46,6 +46,11 @@ STRINGS = {
     "Реклама не загрузилась. Попробуй ещё раз или начни заново": (
         "The ad didn't load. Try again or start over",
         "Reklam yüklenmedi. Tekrar dene ya da baştan başla"),
+    # «Пропустить уровень» за рекламу (21.3, hearts_panel): кнопка и пояснение, если рекламу закрыли раньше награды.
+    "ПРОПУСТИТЬ УРОВЕНЬ": ("SKIP LEVEL", "SEVİYEYİ ATLA"),
+    "Уровень пропускается, если досмотреть рекламу до конца": (
+        "The level is skipped only if you watch the ad to the end",
+        "Seviyeyi atlamak için reklamı sonuna kadar izle"),
     "Подсказка откроется после просмотра рекламы": (
         "Watch the ad to unlock the hint",
         "İpucu için reklamı izle"),

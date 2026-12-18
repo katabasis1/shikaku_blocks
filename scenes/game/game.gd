@@ -18,7 +18,8 @@ extends Control
 ## тупик на поле не задерживается, и подсказка всегда ищет решение от текущей расстановки. Сердца кончились — поле
 ## стоит, окно «Сердца закончились» (20.1b, HeartsPanel): «Продолжить» за рекламу (+1 сердце, поле как есть —
 ## revive), бесплатно, если реклама не показалась (раз за попытку), «Заново» или «В меню». После возрождения на этом
-## уровне межстраничной на «Далее» нет.
+## уровне межстраничной на «Далее» нет. Сердца на новом уровне кончаются не в первый раз — ещё «Пропустить уровень» за
+## рекламу (21.3, skip_level): следующий уровень открыт, у этого ни звёзд, ни очков.
 
 const MENU_SCENE := "res://scenes/menu/menu.tscn"
 ## level уровня «Лаборатории» (19.3): дальше всех уровней с обучением и страховкой.
@@ -152,6 +153,7 @@ func _ready() -> void:
 	hearts_panel.continue_pressed.connect(_on_hearts_continue)
 	hearts_panel.restart_pressed.connect(_on_restart_pressed)
 	hearts_panel.home_pressed.connect(_on_home_pressed)
+	hearts_panel.skip_pressed.connect(_on_hearts_skip)
 	hearts_bar.puffed.connect(_on_heart_puffed)
 	hearts_bar.last_heart.connect(_on_last_heart)
 	restart_button.pressed.connect(_on_restart_pressed)
@@ -585,6 +587,8 @@ func _on_mistake(b: Block, i: int, r: Rect2i, dead: Array[Vector2i] = []) -> voi
 		Analytics.run_heart_lost(hearts.left)
 		if hearts.is_out():
 			Analytics.run_hearts_out(moves.size(), _pieces_total())
+			if not daily_mode and lab_mechanic.is_empty():
+				GameState.note_hearts_out(level)  # 21.3: с какого раза предлагать пропуск
 	_reset_note_streak()
 	line_streak = 0
 	b.warn(MISTAKE_WARN)
@@ -659,7 +663,7 @@ func _on_hearts_out() -> void:
 ## Окно «Сердца закончились»: что предложить — hearts_offer. GameplayAPI на это время стоит.
 func open_hearts_panel() -> void:
 	YSDK.gameplay_stop()
-	hearts_panel.open(hearts_offer(), hearts.max_hearts)
+	hearts_panel.open(hearts_offer(), hearts.max_hearts, can_offer_skip())
 
 
 ## Что предложить в окне (HeartsPanel.offer_for): возродиться ещё можно (флаг revive_max), реклама есть, бесплатное
@@ -667,6 +671,14 @@ func open_hearts_panel() -> void:
 func hearts_offer() -> int:
 	return HeartsPanel.offer_for(hearts.can_revive(YSDK.revive_max()), YSDK.is_rewarded_available(),
 			hearts.can_continue_free(YSDK.revive_free_on_fail()))
+
+
+## «Пропустить уровень» в окне (21.3, HeartsPanel.skip_offered): флаг skip_level, новый уровень основного пути, сердца
+## на нём в этой сессии кончились не меньше skip_after_outs раз, реклама за награду есть.
+func can_offer_skip() -> bool:
+	var frontier := not daily_mode and lab_mechanic.is_empty() and level == GameState.level
+	return HeartsPanel.skip_offered(YSDK.skip_level(), frontier, GameState.hearts_outs_of(level),
+			YSDK.skip_after_outs(), YSDK.is_rewarded_available())
 
 
 ## «Продолжить» в окне: за рекламу — показать её (кнопки окна ждут ответа), без рекламы — бесплатно.
@@ -701,9 +713,51 @@ func _on_revive_ad(rewarded: bool, at_session: int) -> void:
 		_:
 			Analytics.run_revive("closed" if after == HeartsPanel.After.NOTE_CLOSED else "not_shown")  # 20.1e
 			hearts_panel.set_offer(hearts_offer())
+			hearts_panel.set_skip(can_offer_skip())
 			if hearts_panel.offer == HeartsPanel.Offer.AD:
 				hearts_panel.set_note(HeartsPanel.NOTE_CLOSED if after == HeartsPanel.After.NOTE_CLOSED
 						else HeartsPanel.NOTE_FAILED)
+
+
+## «Пропустить уровень» в окне (21.3): реклама за награду, кнопки окна ждут ответа.
+func _on_hearts_skip() -> void:
+	if _revive_pending or finished or not hearts.is_out() or not can_offer_skip():
+		return
+	_revive_pending = true
+	hearts_panel.set_busy(true)
+	YSDK.show_rewarded(_on_skip_ad.bind(session))
+
+
+## Реклама за пропуск закончилась: досмотрел — уровень пропущен (skip_level); закрыл раньше или не показалась — окно
+## остаётся с пояснением (рекламы больше нет — кнопка пропуска уходит).
+func _on_skip_ad(rewarded: bool, at_session: int) -> void:
+	if at_session != session:
+		return  # уровень уже перезапущен или сменился
+	_revive_pending = false
+	hearts_panel.set_busy(false)
+	if finished or not hearts.is_out():
+		return
+	if rewarded and skip_level():
+		return
+	hearts_panel.set_skip(can_offer_skip())
+	hearts_panel.set_note(HeartsPanel.NOTE_SKIP_CLOSED if YSDK.last_ad_result == "closed"
+			else HeartsPanel.NOTE_FAILED)
+
+
+## Пропуск уровня (21.3, PLAN 21.3): только новый уровень основного пути — он в списке пропущенных (на карте без
+## звёзд, пройти можно потом), открыт следующий, туда и переход (без межстраничной — только что была реклама за
+## награду). Метрика — level_skip (итог попытки, как level_exit, и сколько раз кончились сердца — outs). false — нельзя.
+func skip_level() -> bool:
+	if finished or daily_mode or not lab_mechanic.is_empty() or level != GameState.level:
+		return false
+	var extra := _analytics_extra()
+	extra["outs"] = GameState.hearts_outs_of(level)
+	Analytics.run_end(&"skip", moves.size(), _pieces_total(), extra)
+	if not GameState.skip_level(level):
+		return false
+	hearts_panel.close()
+	start_level(GameState.level)
+	return true
 
 
 ## Возрождение из окна: +1 сердце, окно закрывается, игра идёт дальше. Не вышло — окно с новым предложением.

@@ -1168,7 +1168,8 @@ func _test_yandex_features() -> void:
 			"interstitial_interval_ms": str(YSDK.DEFAULT_INTERSTITIAL_INTERVAL_MS),
 			"interstitial_first_after_ms": "240000",
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
-			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1"},
+			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1",
+			"skip_level": "1", "skip_after_outs": "2"},
 			"флаги по умолчанию: %s" % str(defaults))
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK._free_hints,
 			YSDK.flags_ready]
@@ -1209,6 +1210,19 @@ func _test_yandex_features() -> void:
 	_check(YSDK.hearts() == YSDK.DEFAULT_HEARTS and YSDK.hearts_from_level() == YSDK.DEFAULT_HEARTS_FROM_LEVEL
 			and YSDK.revive_max() == YSDK.DEFAULT_REVIVE_MAX and YSDK.revive_free_on_fail(),
 			"флаги сердец без ответа — не по умолчанию")
+	# Пропуск уровня (21.3): skip_level — только 0 / 1, skip_after_outs — 1…FLAG_SKIP_AFTER_OUTS_MAX, мусор — по умолчанию.
+	_check(YSDK.skip_level() and YSDK.skip_after_outs() == 2, "флаги пропуска по умолчанию: %s / %d"
+			% [YSDK.skip_level(), YSDK.skip_after_outs()])
+	YSDK._handle_event("flags", {"skip_level": "0", "skip_after_outs": "3"})
+	_check(not YSDK.skip_level() and YSDK.skip_after_outs() == 3, "флаги пропуска из консоли: %s / %d"
+			% [YSDK.skip_level(), YSDK.skip_after_outs()])
+	YSDK._handle_event("flags", {"skip_level": "5", "skip_after_outs": "0"})
+	_check(YSDK.skip_level() and YSDK.skip_after_outs() == 1, "флаги пропуска вне пределов: %s / %d"
+			% [YSDK.skip_level(), YSDK.skip_after_outs()])
+	YSDK._handle_event("flags", {"skip_level": "abc", "skip_after_outs": "99"})
+	_check(YSDK.skip_level() and YSDK.skip_after_outs() == YSDK.FLAG_SKIP_AFTER_OUTS_MAX,
+			"мусорные флаги пропуска: %s / %d" % [YSDK.skip_level(), YSDK.skip_after_outs()])
+	YSDK._handle_event("flags", null)
 	YSDK.interstitial_from_level = saved_flags[0]
 	YSDK.interstitial_interval_ms = saved_flags[1]
 	YSDK._free_hints = saved_flags[2]
@@ -3404,6 +3418,7 @@ func _test_game() -> void:
 	_check(dead_end_tested > 0, "не нашлось ни одного тупикового хода для проверки")
 	print("  пройдено подсказками уровней: %d, проверок тупика: %d" % [levels.size(), dead_end_tested])
 	await _test_hearts_out(game, levels)
+	await _test_skip_level(game, levels)
 
 	# Переигровка: общий счёт растёт только на прирост к рекорду уровня.
 	var lvl_r := levels[0]
@@ -5912,6 +5927,137 @@ func _test_hearts_out(game: Game, levels: Array[int]) -> void:
 			YSDK._revive_free_on_fail = saved_free
 			return
 	_check(false, "сердца: среди уровней %s нет уровня с сердцами и тупиковым ходом" % str(levels))
+
+
+## «Пропустить уровень» за рекламу (21.3, PLAN 21.3) на живой игре — первый уровень из levels с сердцами и тупиковым
+## ходом, он же новый (GameState.level), флаги skip_level = 1, skip_after_outs = 2, revive_max = 0. Сердца кончились
+## впервые — кнопки пропуска нет; «Заново», кончились снова — есть, со значком рекламы. Закрыл рекламу раньше награды —
+## пояснение NOTE_SKIP_CLOSED, не показалась — NOTE_FAILED, уровень не пропущен; досмотрел — открыт следующий и он на
+## экране, у пропущенного ни звёзд, ни очков, он в level_skipped (и в сохранении), Метрика — level_skip с outs.
+## Повтор пропущенного уровня кнопки не даёт (он уже не новый), победа на нём убирает его из пропущенных. Правило
+## кнопки без игры — HeartsPanel.skip_offered (таблица); сохранение и облако — тоже здесь. Прогресс и флаги — как были.
+func _test_skip_level(game: Game, levels: Array[int]) -> void:
+	# Правило кнопки (флаг, новый уровень, раз, порог, реклама).
+	var rules := [[true, true, 2, 2, true, true], [true, true, 1, 2, true, false], [false, true, 5, 2, true, false],
+			[true, false, 5, 2, true, false], [true, true, 5, 2, false, false], [true, true, 1, 1, true, true],
+			[true, true, 1, 0, true, true], [true, true, 0, 0, true, false]]
+	for c: Array in rules:
+		_check(HeartsPanel.skip_offered(c[0], c[1], c[2], c[3], c[4]) == c[5], "skip_offered%s ≠ %s" % [
+				str(c.slice(0, 5)), c[5]])
+	var saved_gs := [GameState.level, GameState.level_stars.duplicate(), GameState.level_best.duplicate(),
+			GameState.level_skipped.duplicate(), GameState.hearts_outs.duplicate()]
+	var saved_ya: Array = [YSDK._bridge, YSDK.is_available, YSDK._last_rewarded_ms, YSDK._skip_level,
+			YSDK._skip_after_outs, YSDK._revive_max]
+	YSDK._skip_level = true
+	YSDK._skip_after_outs = 2
+	YSDK._revive_max = 0
+	var lvl := 0
+	for n in levels:
+		GameState.level = n
+		game.start_level(n)
+		await _frames(1)
+		if game.hearts.is_limited() and not _find_dead_end_move(game).is_empty():
+			lvl = n
+			break
+	if _check(lvl > 0, "пропуск: среди уровней %s нет уровня с сердцами и тупиковым ходом" % str(levels)):
+		await _skip_level_run(game, lvl)
+	if YSDK._ad_kind != YSDK.AD_NONE:
+		YSDK._finish_ad("timeout")
+	YSDK._bridge = saved_ya[0]
+	YSDK.is_available = saved_ya[1]
+	YSDK._last_rewarded_ms = saved_ya[2]
+	YSDK._skip_level = saved_ya[3]
+	YSDK._skip_after_outs = saved_ya[4]
+	YSDK._revive_max = saved_ya[5]
+	GameState.level = saved_gs[0]
+	GameState.level_stars = saved_gs[1]
+	GameState.level_best = saved_gs[2]
+	GameState.level_skipped = saved_gs[3]
+	GameState.hearts_outs = saved_gs[4]
+	GameState._recount_total()
+	GameState.save_game()
+
+
+func _skip_level_run(game: Game, lvl: int) -> void:
+	var hp := game.hearts_panel
+	GameState.level_stars.erase(lvl)
+	GameState.level_best.erase(lvl)
+	GameState.level_skipped.erase(lvl)
+	GameState.hearts_outs.erase(lvl)
+	var fake := FakeBridge.new()
+	YSDK._bridge = fake
+	YSDK.is_available = true
+	Analytics.journal.clear()
+	game.start_level(lvl)
+	await _frames(1)
+	if not _hearts_burn(game, lvl, game.hearts.max_hearts):
+		return
+	_check(hp.visible and not hp.skip_button.visible and GameState.hearts_outs_of(lvl) == 1 and not game.can_offer_skip(),
+			"L%d: сердца кончились впервые — кнопка пропуска есть или раз %d" % [lvl, GameState.hearts_outs_of(lvl)])
+	hp.restart_button.pressed.emit()
+	await _frames(1)
+	if not _hearts_burn(game, lvl, game.hearts.max_hearts):
+		return
+	_check(hp.visible and hp.skip_button.visible and not hp.skip_button.disabled and hp.skip_badge.visible
+			and GameState.hearts_outs_of(lvl) == 2 and hp.offer == HeartsPanel.Offer.LIMIT,
+			"L%d: сердца кончились второй раз — нет кнопки пропуска (раз %d, %s)" % [lvl, GameState.hearts_outs_of(lvl),
+			_hearts_panel_state(hp)])
+	# Закрыл рекламу раньше награды — пояснение, уровень на месте.
+	hp.skip_button.pressed.emit()
+	_check(hp.busy and hp.skip_button.disabled and YSDK._ad_kind == YSDK.AD_REWARDED and fake.other.has("showRewarded"),
+			"L%d: «Пропустить уровень» не открыл рекламу: %s, %s" % [lvl, YSDK._ad_kind, _hearts_panel_state(hp)])
+	YSDK._handle_event("rew_open", null)
+	YSDK._handle_event("rew_close", null)
+	_check(hp.visible and not hp.busy and hp.note == HeartsPanel.NOTE_SKIP_CLOSED and hp.skip_button.visible
+			and GameState.level == lvl and game.level == lvl and not GameState.is_skipped(lvl),
+			"L%d: закрыл рекламу за пропуск раньше награды: %s, уровень %d" % [lvl, _hearts_panel_state(hp),
+			GameState.level])
+	# Не показалась — пояснение NOTE_FAILED.
+	hp.skip_button.pressed.emit()
+	YSDK._finish_ad("timeout")
+	_check(hp.visible and hp.note == HeartsPanel.NOTE_FAILED and GameState.level == lvl,
+			"L%d: реклама за пропуск не показалась: %s" % [lvl, _hearts_panel_state(hp)])
+	# Досмотрел — следующий уровень открыт и на экране, у пропущенного ни звёзд, ни очков.
+	var total_before := GameState.total_score
+	hp.skip_button.pressed.emit()
+	for e in ["rew_open", "rew_reward", "rew_close"]:
+		YSDK._handle_event(e, null)
+	await _frames(1)
+	_check(GameState.level == lvl + 1 and game.level == lvl + 1 and not hp.visible and GameState.is_skipped(lvl)
+			and GameState.get_stars(lvl) == 0 and GameState.get_best(lvl) == 0 and GameState.total_score == total_before,
+			"L%d: досмотрел рекламу за пропуск: открыт %d, на экране %d, пропущен %s, звёзд %d, счёт %d → %d" % [lvl,
+			GameState.level, game.level, GameState.is_skipped(lvl), GameState.get_stars(lvl), total_before,
+			GameState.total_score])
+	var key := Analytics.level_key(lvl)
+	var skip_goal: Array = _goal_values("level_skip", key)
+	_check(skip_goal.size() == 1 and skip_goal[0] is Dictionary and int(skip_goal[0].get("outs", 0)) == 2
+			and Analytics.last("level_exit").is_empty(),
+			"L%d: Метрика пропуска: level_skip %s, level_exit %s" % [lvl, str(skip_goal), str(Analytics.last("level_exit"))])
+	# Сохранение и облако: список номеров, понимается обратно; пройденный в облаке — уже не пропущенный.
+	var data := GameState.get_save_data()
+	_check(int(data.get("version", 0)) == 8 and (data.get("level_skipped", []) as Array).has(lvl)
+			and GameState._parse_save(data).skipped.has(lvl), "L%d: пропуск в сохранении: %s" % [lvl,
+			str(data.get("level_skipped"))])
+	_check(GameState._parse_save({"level_skipped": [3, 0, -2, "x", 7.0, null]}).skipped == {3: true, 7: true}
+			and GameState._parse_save({"level_skipped": {"a": 1}}).skipped.is_empty()
+			and GameState._parse_save({}).skipped.is_empty(), "разбор level_skipped из сохранения")
+	# Повтор пропущенного: он не новый — кнопки нет, хоть сердца и кончались.
+	GameState.hearts_outs[lvl] = 5
+	game.start_level(lvl)
+	await _frames(1)
+	_check(not game.can_offer_skip(), "L%d: повтор пропущенного уровня — пропуск предлагается снова" % lvl)
+	var cloud := data.duplicate(true)
+	cloud["level_skipped"] = []
+	cloud["level_stars"] = {str(lvl): 2}
+	cloud["level_best"] = {str(lvl): 100}
+	GameState.merge_save_data(cloud)
+	_check(not GameState.is_skipped(lvl) and not GameState.level_skipped.has(lvl) and GameState.get_stars(lvl) == 2,
+			"L%d: пройденный в облаке уровень остался пропущенным" % lvl)
+	GameState.level_skipped[lvl] = true
+	GameState.complete_level(lvl, 1, 10)
+	_check(not GameState.level_skipped.has(lvl), "L%d: победа не убрала уровень из пропущенных" % lvl)
+	game.start_level(lvl + 1)
+	await _frames(1)
 
 
 ## n ошибок подряд на уровне lvl (не меньше одной): тупиковый ход, блок сразу в гнездо. false — тупикового хода не

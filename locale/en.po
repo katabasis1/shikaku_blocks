@@ -57,6 +57,12 @@ msgstr "You get the heart only if you watch the ad to the end"
 msgid "Реклама не загрузилась. Попробуй ещё раз или начни заново"
 msgstr "The ad didn't load. Try again or start over"
 
+msgid "ПРОПУСТИТЬ УРОВЕНЬ"
+msgstr "SKIP LEVEL"
+
+msgid "Уровень пропускается, если досмотреть рекламу до конца"
+msgstr "The level is skipped only if you watch the ad to the end"
+
 msgid "Подсказка откроется после просмотра рекламы"
 msgstr "Watch the ad to unlock the hint"
 
