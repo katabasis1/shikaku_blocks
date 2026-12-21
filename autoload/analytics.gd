@@ -20,7 +20,8 @@ extends Node
 ## нет (20.1a) — цели undo больше нет. Ежедневная задача — цели daily_start / daily_win / daily_exit /
 ## daily_restart, ключ "day" вместо номера уровня. «Лаборатория» (отладка) не считается. «Заморозка» серии задачи дня
 ## (21.4) — цель streak_freeze: окно «Серия под угрозой» показано и чем кончилось (STREAK_FREEZE_RESULTS), значение —
-## длина спасаемой серии.
+## длина спасаемой серии. Стики-баннер на компьютере (21.8, флаг sticky_banner) — цель sticky_banner раз за сессию:
+## показал ли его Яндекс (YSDK.banner_result_of).
 ##
 ## Версия и ошибки (21.9): номер версии — application/config/version в project.godot (version(); он же — первый раздел
 ## CHANGELOG.md, сверяет check_gd.py), уходит в game_ready и в цели error. Ошибки у игроков ловит ErrorLogger
@@ -354,6 +355,12 @@ func ad(kind: StringName, result: String) -> void:
 ## {"streak_freeze": {"rewarded": 5}} — в отчёте streak_freeze → rewarded → 5.
 func streak_freeze(result: String, streak: int) -> void:
 	goal("streak_freeze", {"streak_freeze": {result: streak}})
+
+
+## Стики-баннер на компьютере (21.8): итог просьбы показать — "shown" или причина (YSDK.banner_result_of:
+## adv_is_not_connected, unknown, error). Раз за сессию: {"sticky_banner": "shown"}.
+func sticky_banner(result: String) -> void:
+	goal("sticky_banner", {"sticky_banner": result})
 
 
 ## Итог запроса отзыва (YSDK, feedback): "sent", "closed" или причина отказа Яндекса (no_auth, game_rated, …).

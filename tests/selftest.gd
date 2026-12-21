@@ -239,6 +239,7 @@ func _run() -> void:
 	_test_leaderboard_sent()
 	_test_yandex_features()
 	_test_interstitial_timing()
+	_test_sticky_banner()
 	_test_tutorial_save()
 	_test_settings()
 	await _test_settings_panel()
@@ -1242,6 +1243,9 @@ class FakeBridge extends RefCounted:
 	func showInterstitial() -> void:
 		other.append("showInterstitial")
 
+	func showBanner() -> void:
+		other.append("showBanner")
+
 
 ## Таблицы лидеров после сброса прогресса (16.3a): лучшее, что Яндекс принял (GameState.leaderboard_sent), не
 ## сбрасывается, переживает JSON, файл и облако любого поколения; YSDK.submit_score не отправляет значение не больше
@@ -1401,7 +1405,7 @@ func _test_yandex_features() -> void:
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
 			"hearts": "3", "hearts_from_level": "4", "hearts_challenge": "-1", "revive_max": "3",
 			"revive_free_on_fail": "1", "skip_level": "1", "skip_after_outs": "2", "streak_freeze": "1",
-			"streak_freeze_min": "2"},
+			"streak_freeze_min": "2", "sticky_banner": "0", "sticky_banner_after_ms": "240000"},
 			"флаги по умолчанию: %s" % str(defaults))
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK._free_hints,
 			YSDK.flags_ready, YSDK.flags_from]
@@ -1689,6 +1693,126 @@ func _test_yandex_features() -> void:
 			+ "сессию, гость и сбой не запоминаются, показ и «уже оценил» — да; «Оценить игру»: вошедшему по canReview, "
 			+ "гостю — вход, затем оценка; старый флаг tutorial_variant не мешает; hearts_challenge, флаги запуска "
 			+ "(flag_values, flags_from, flags_settled — 21.2)")
+
+
+## Стики-баннер на компьютере (21.8, PLAN 21.8): флаги sticky_banner (0 / 1, по умолчанию 0) и
+## sticky_banner_after_ms (как interstitial_first_after_ms: 0…FLAG_FIRST_AFTER_MS_MAX, мусор — по умолчанию); тип
+## устройства — из события init; причины YSDK.banner_wait_reason по порядку (флаг, SDK, устройство, уже просили, время
+## игры); мост просят показать на gameplay_stop и раз за сессию, на gameplay_start — нет; итог banner — в цель
+## sticky_banner (YSDK.banner_result_of). Мост — FakeBridge.
+func _test_sticky_banner() -> void:
+	_section("Стики-баннер на компьютере (21.8)")
+	var saved := [YSDK._sticky_banner, YSDK._sticky_banner_after_ms, YSDK.device_type, YSDK._banner_requested,
+			YSDK.banner_result, YSDK.flags_ready, YSDK.flags_from, YSDK._play_ms, YSDK._play_since_ms,
+			YSDK._gameplay_wanted, YSDK._gameplay_active, YSDK._suspend.duplicate()]
+	var saved_bridge: Variant = YSDK._bridge
+	var saved_available := YSDK.is_available
+	_check(YSDK.DEFAULT_STICKY_BANNER == 0 and YSDK.DEFAULT_STICKY_BANNER_AFTER_MS == 240000,
+			"стики-баннер по умолчанию: %d / %d мс (ждали 0 / 240000)" % [YSDK.DEFAULT_STICKY_BANNER,
+			YSDK.DEFAULT_STICKY_BANNER_AFTER_MS])
+	for c: Array in [[{"sticky_banner": "1", "sticky_banner_after_ms": "60000"}, true, 60000],
+			[{"sticky_banner": " 0 ", "sticky_banner_after_ms": "0"}, false, 0],
+			[{"sticky_banner": "7", "sticky_banner_after_ms": "-5"}, true, 0],
+			[{"sticky_banner": "abc", "sticky_banner_after_ms": "1.5"}, false, 240000],
+			[{"sticky_banner": "1", "sticky_banner_after_ms": "99999999"}, true, YSDK.FLAG_FIRST_AFTER_MS_MAX],
+			[{}, false, 240000]]:
+		YSDK._handle_event("flags", c[0])
+		_check(YSDK.sticky_banner() == c[1] and YSDK.sticky_banner_after_ms() == c[2],
+				"флаги стики-баннера %s: %s / %d, ждали %s / %d" % [str(c[0]), YSDK.sticky_banner(),
+				YSDK.sticky_banner_after_ms(), c[1], c[2]])
+	var fv := YSDK.flag_values()
+	_check(fv.get("sticky_banner") == "0" and fv.get("sticky_banner_after_ms") == "240000",
+			"флаги запуска без стики-баннера: %s" % str(fv))
+
+	# Тип устройства — из init (строчными); init без него или не словарь — "". Сам init здесь не шлём: он зовёт мост
+	# (loadingReady, флаги) и будит меню.
+	for c: Array in [[{"lang": "ru", "device": " Desktop "}, "desktop"], [{"lang": "", "device": "mobile"}, "mobile"],
+			[{"lang": ""}, ""], [null, ""], ["desktop", ""]]:
+		_check(YSDK.device_of(c[0]) == c[1], "device_of(%s) = «%s», ждали «%s»" % [str(c[0]), YSDK.device_of(c[0]),
+				c[1]])
+	var fake := FakeBridge.new()
+	YSDK._bridge = fake
+	YSDK._gameplay_wanted = false
+	YSDK._gameplay_active = false
+	YSDK._suspend.clear()
+	YSDK._play_since_ms = -1
+
+	# Причины по порядку: флаг, SDK, устройство, уже просили, время игры.
+	var reasons := [
+		[false, true, "desktop", false, 300000, "flag"],
+		[true, false, "desktop", false, 300000, "sdk"],
+		[true, true, "mobile", false, 300000, "device"],
+		[true, true, "", false, 300000, "device"],
+		[true, true, "desktop", true, 300000, "shown"],
+		[true, true, "desktop", false, 239000, "play_time"],
+		[true, true, "desktop", false, 240000, ""],
+	]
+	for c: Array in reasons:
+		YSDK._sticky_banner = c[0]
+		YSDK._sticky_banner_after_ms = 240000
+		YSDK.is_available = c[1]
+		YSDK.device_type = c[2]
+		YSDK._banner_requested = c[3]
+		YSDK._play_ms = c[4]
+		_check(YSDK.banner_wait_reason() == c[5], "стики-баннер: флаг %s, SDK %s, «%s», просили %s, игра %d мс: «%s», "
+				% [c[0], c[1], c[2], c[3], c[4], YSDK.banner_wait_reason()] + "ждали «%s»" % c[5])
+
+	# Мост: на gameplay_start не просим (уровень начинается), на gameplay_stop — да, и только раз за сессию.
+	YSDK._sticky_banner = true
+	YSDK.is_available = true
+	YSDK.device_type = "desktop"
+	YSDK._banner_requested = false
+	YSDK._play_ms = 240000
+	fake.other.clear()
+	YSDK.gameplay_start()
+	_check(not fake.other.has("showBanner"), "стики-баннер попросили в начале уровня: %s" % str(fake.other))
+	YSDK.gameplay_stop()
+	YSDK.gameplay_start()
+	YSDK.gameplay_stop()
+	_check(fake.other.count("showBanner") == 1 and YSDK._banner_requested and YSDK.banner_wait_reason() == "shown",
+			"стики-баннер: вызовы моста %s (ждали один showBanner)" % str(fake.other))
+	fake.other.clear()
+	YSDK._banner_requested = false
+	YSDK._play_ms = 1000
+	YSDK.gameplay_stop()
+	YSDK.device_type = "mobile"
+	YSDK._play_ms = 300000
+	YSDK.gameplay_stop()
+	_check(not fake.other.has("showBanner") and not YSDK._banner_requested,
+			"стики-баннер рано или на телефоне: вызовы моста %s" % str(fake.other))
+
+	# Итог показа — в цель sticky_banner.
+	var results := [[{"showing": true, "reason": ""}, "shown"], [{"showing": false, "reason": "ADV_IS_NOT_CONNECTED"},
+			"adv_is_not_connected"], [{"showing": false, "reason": " UNKNOWN "}, "unknown"],
+			[{"showing": false, "reason": "error"}, "error"], [{"showing": false, "reason": ""}, "unknown"],
+			[{"showing": "true"}, "unknown"], [null, "unknown"], ["oops", "unknown"]]
+	for c: Array in results:
+		_check(YSDK.banner_result_of(c[0]) == c[1], "banner_result_of(%s) = «%s», ждали «%s»" % [str(c[0]),
+				YSDK.banner_result_of(c[0]), c[1]])
+	Analytics.journal.clear()
+	YSDK._handle_event("banner", {"showing": false, "reason": "ADV_IS_NOT_CONNECTED"})
+	var g := Analytics.last("sticky_banner")
+	_check(YSDK.banner_result == "adv_is_not_connected" and Analytics.count("sticky_banner") == 1
+			and g.get("params", {}) == {"sticky_banner": "adv_is_not_connected"},
+			"цель sticky_banner: итог «%s», журнал %s" % [YSDK.banner_result, str(g)])
+
+	YSDK._sticky_banner = saved[0]
+	YSDK._sticky_banner_after_ms = saved[1]
+	YSDK.device_type = saved[2]
+	YSDK._banner_requested = saved[3]
+	YSDK.banner_result = saved[4]
+	YSDK.flags_ready = saved[5]
+	YSDK.flags_from = saved[6]
+	YSDK._play_ms = saved[7]
+	YSDK._play_since_ms = saved[8]
+	YSDK._gameplay_wanted = saved[9]
+	YSDK._gameplay_active = saved[10]
+	YSDK._suspend = saved[11]
+	YSDK._bridge = saved_bridge
+	YSDK.is_available = saved_available
+	Analytics.journal.clear()
+	print("  флаги sticky_banner / sticky_banner_after_ms: пределы и мусор; устройство из init; причины по порядку; "
+			+ "мост — на конце уровня, раз за сессию, не на телефоне и не раньше времени; итог — цель sticky_banner")
 
 
 ## Межстраничная реклама по времени (20.5, PLAN 20.5): флаг interstitial_first_after_ms (по умолчанию 4 минуты, 0 —

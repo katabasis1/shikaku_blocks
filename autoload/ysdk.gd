@@ -59,6 +59,12 @@ const DEFAULT_SKIP_AFTER_OUTS := 2
 ## (GameState.freezable_streak).
 const DEFAULT_STREAK_FREEZE := 1
 const DEFAULT_STREAK_FREEZE_MIN := 2
+## Стики-баннер на компьютере (21.8, PLAN 21.8): 0 — нет (по умолчанию), 1 — показать, когда в сессии наберётся
+## sticky_banner_after_ms игры (session_play_ms; новичок сначала осваивается). Только компьютер (deviceInfo.type
+## "desktop"): на телефоне баннер отъедает поле. Яндекс ставит его справа и сужает окно игры, поэтому просим в
+## спокойный момент — уровень кончился, меню, пауза — и раз за сессию (banner_wait_reason, _maybe_show_banner).
+const DEFAULT_STICKY_BANNER := 0
+const DEFAULT_STICKY_BANNER_AFTER_MS := 240000
 ## Пределы флагов Remote Config (16.2a): значение вне пределов прижимается к краю, не число — значение по умолчанию.
 const FLAG_FROM_LEVEL_MIN := 1
 const FLAG_FROM_LEVEL_MAX := 1000
@@ -132,12 +138,14 @@ const GLUE_JS := """
 			B.ysdk = ysdk;
 			var lang = "";
 			try { lang = ysdk.environment.i18n.lang || ""; } catch (e) {}
+			var device = "";
+			try { device = String(ysdk.deviceInfo.type || ""); } catch (e) {}
 			try {
 				ysdk.on("game_api_pause", function () { push("api_pause", true); });
 				ysdk.on("game_api_resume", function () { push("api_pause", false); });
 			} catch (e) {}
 			document.addEventListener("visibilitychange", function () { push("visible", !document.hidden); });
-			push("init", { lang: lang });
+			push("init", { lang: lang, device: device });
 			return ysdk.getPlayer({ scopes: false }).then(function (player) {
 				B.player = player;
 				pushAuth(false);
@@ -179,6 +187,14 @@ const GLUE_JS := """
 				onError: function (e) { push("rew_close"); }
 			} });
 		} catch (e) { push("rew_close"); }
+	};
+	B.showBanner = function () {
+		function fail() { push("banner", { showing: false, reason: "error" }); }
+		try {
+			B.ysdk.adv.showBannerAdv().then(function (r) {
+				push("banner", { showing: !!(r && r.stickyAdvIsShowing), reason: String((r && r.reason) || "") });
+			}).catch(fail);
+		} catch (e) { fail(); }
 	};
 	B.saveData = function (json) {
 		if (!B.player) { return; }
@@ -309,6 +325,14 @@ var _skip_level: bool = DEFAULT_SKIP_LEVEL != 0
 var _skip_after_outs: int = DEFAULT_SKIP_AFTER_OUTS
 var _streak_freeze: bool = DEFAULT_STREAK_FREEZE != 0
 var _streak_freeze_min: int = DEFAULT_STREAK_FREEZE_MIN
+var _sticky_banner: bool = DEFAULT_STICKY_BANNER != 0
+var _sticky_banner_after_ms: int = DEFAULT_STICKY_BANNER_AFTER_MS
+## Тип устройства от Яндекса (deviceInfo.type, 21.8): "desktop", "mobile", "tablet", "tv"; "" — SDK нет.
+var device_type: String = ""
+## Стики-баннер (21.8): в этой сессии уже просили показать — дальше его держит Яндекс, повторно не просим.
+var _banner_requested: bool = false
+## Итог просьбы показать стики-баннер (banner_result_of): "" — не просили или ответа ещё нет.
+var banner_result: String = ""
 var flags_ready: bool = false
 ## Откуда флаги этого запуска (21.2, уходит в game_ready): "" — ещё ждём (SDK грузится, getFlags не ответил); "sdk" —
 ## ответ getFlags (консоль и эксперимент поверх значений по умолчанию); "error" — getFlags упал, "local" — SDK нет
@@ -399,6 +423,55 @@ func gameplay_start() -> void:
 func gameplay_stop() -> void:
 	_gameplay_wanted = false
 	_sync_gameplay()
+	_maybe_show_banner()
+
+
+## Почему стики-баннер (21.8) сейчас не показать; "" — можно:
+##   "flag"      — флаг sticky_banner = 0 (по умолчанию);
+##   "sdk"       — SDK Яндекса нет;
+##   "device"    — не компьютер (device_type не "desktop");
+##   "shown"     — в этой сессии уже просили;
+##   "play_time" — в сессии меньше sticky_banner_after_ms игры (session_play_ms).
+## «Без рекламы» (21.7) добавит свою причину.
+func banner_wait_reason() -> String:
+	if not _sticky_banner:
+		return "flag"
+	if not is_available:
+		return "sdk"
+	if device_type != "desktop":
+		return "device"
+	if _banner_requested:
+		return "shown"
+	if session_play_ms() < _sticky_banner_after_ms:
+		return "play_time"
+	return ""
+
+
+## Спокойный момент — конец уровня, меню, пауза (gameplay_stop): баннер справа сужает окно игры, посреди
+## перетаскивания блока это сбило бы ход. Просим Яндекс показать, если banner_wait_reason() пуст; итог — событие banner.
+func _maybe_show_banner() -> void:
+	if not banner_wait_reason().is_empty():
+		return
+	_banner_requested = true
+	_bridge.showBanner()
+
+
+## Тип устройства из события init (21.8): deviceInfo.type строчными; нет — "".
+static func device_of(data: Variant) -> String:
+	var d: Dictionary = data if data is Dictionary else {}
+	return str(d.get("device", "")).strip_edges().to_lower()
+
+
+## Итог showBannerAdv для цели sticky_banner (21.8): "shown" — баннер на экране; иначе причина Яндекса строчными
+## ("adv_is_not_connected" — в консоли не включён баннер на десктопе, "unknown") или "error" (вызов упал); не показан
+## без причины — "unknown".
+static func banner_result_of(data: Variant) -> String:
+	var d: Dictionary = data if data is Dictionary else {}
+	var showing: Variant = d.get("showing", false)
+	if showing is bool and showing:
+		return "shown"
+	var reason := str(d.get("reason", "")).strip_edges().to_lower()
+	return reason if not reason.is_empty() else "unknown"
 
 
 ## Можно ли предложить rewarded-рекламу (иначе награду даём бесплатно).
@@ -538,6 +611,7 @@ func _handle_event(event_name: String, data: Variant) -> void:
 				var lang := str(data.get("lang", ""))
 				if not lang.is_empty():
 					GameState.set_language(lang)
+			device_type = device_of(data)
 			if _loading_ready_wanted:
 				loading_ready()
 			_sync_gameplay()
@@ -574,6 +648,9 @@ func _handle_event(event_name: String, data: Variant) -> void:
 		"flags":
 			_apply_flags(data)
 			_settle_flags("sdk")
+		"banner":
+			banner_result = banner_result_of(data)
+			Analytics.sticky_banner(banner_result)
 		"flags_failed":
 			push_warning("YSDK: флаги не загрузились (%s), действуют значения по умолчанию" % str(data))
 			_apply_flags({})
@@ -823,6 +900,16 @@ func skip_after_outs() -> int:
 	return _skip_after_outs
 
 
+## Стики-баннер на компьютере (флаг sticky_banner, 21.8).
+func sticky_banner() -> bool:
+	return _sticky_banner
+
+
+## Сколько мс игры в сессии до стики-баннера (флаг sticky_banner_after_ms, 21.8).
+func sticky_banner_after_ms() -> int:
+	return _sticky_banner_after_ms
+
+
 ## «Заморозка» серии задачи дня за рекламу (флаг streak_freeze, 21.4).
 func streak_freeze() -> bool:
 	return _streak_freeze
@@ -899,6 +986,8 @@ static func flag_defaults() -> Dictionary:
 		"skip_after_outs": str(DEFAULT_SKIP_AFTER_OUTS),
 		"streak_freeze": str(DEFAULT_STREAK_FREEZE),
 		"streak_freeze_min": str(DEFAULT_STREAK_FREEZE_MIN),
+		"sticky_banner": str(DEFAULT_STICKY_BANNER),
+		"sticky_banner_after_ms": str(DEFAULT_STICKY_BANNER_AFTER_MS),
 	}
 
 
@@ -934,6 +1023,9 @@ func _apply_flags(data: Variant) -> void:
 	_skip_after_outs = flag_int(flags, "skip_after_outs", DEFAULT_SKIP_AFTER_OUTS, 1, FLAG_SKIP_AFTER_OUTS_MAX)
 	_streak_freeze = flag_int(flags, "streak_freeze", DEFAULT_STREAK_FREEZE, 0, 1) != 0
 	_streak_freeze_min = flag_int(flags, "streak_freeze_min", DEFAULT_STREAK_FREEZE_MIN, 1, FLAG_STREAK_FREEZE_MIN_MAX)
+	_sticky_banner = flag_int(flags, "sticky_banner", DEFAULT_STICKY_BANNER, 0, 1) != 0
+	_sticky_banner_after_ms = flag_int(flags, "sticky_banner_after_ms", DEFAULT_STICKY_BANNER_AFTER_MS, 0,
+			FLAG_FIRST_AFTER_MS_MAX)
 	flags_ready = true
 
 
@@ -963,4 +1055,6 @@ func flag_values() -> Dictionary:
 		"skip_after_outs": str(_skip_after_outs),
 		"streak_freeze": str(int(_streak_freeze)),
 		"streak_freeze_min": str(_streak_freeze_min),
+		"sticky_banner": str(int(_sticky_banner)),
+		"sticky_banner_after_ms": str(_sticky_banner_after_ms),
 	}
