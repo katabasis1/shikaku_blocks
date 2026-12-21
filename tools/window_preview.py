@@ -650,10 +650,11 @@ def draw_menu_logo(cv, x0, y0, N):
     return (x0, y0, lw, lh)
 
 
-def render_menu(w=720, h=1280, level=12, score=2340, locale="ru", streak=4, lab=False):
+def render_menu(w=720, h=1280, level=12, score=2340, locale="ru", streak=4, lab=False, daily_sub=None, raw=False):
     """Меню: колонна Content 720×1280 по центру экрана (логотип MenuLogo — только графика, «ИГРАТЬ» в две строки),
     у краёв экрана — счёт со звездой и шестерёнка. Места — узлы menu.tscn и константы menu_logo.gd; кадр — после
-    появления: двойка парит над местом, «ИГРАТЬ» ×1."""
+    появления: двойка парит над местом, «ИГРАТЬ» ×1. daily_sub — вторая строка «ЗАДАЧИ ДНЯ» (msgid с %d вместо
+    «СЕРИЯ %d»: 21.4 — «СЕРИЯ %d · СПАСТИ»); raw — вернуть холст (окна поверх меню), а не картинку."""
     N = tscn_nodes(MENU_TSCN)
     T = po(locale)
     tr = lambda t: T.get(t, t)    # noqa: E731
@@ -667,7 +668,7 @@ def render_menu(w=720, h=1280, level=12, score=2340, locale="ru", streak=4, lab=
     draw_pill_button(cv, (ox + x, oy + y, rw, rh), tr(pb["text"].strip('"')), "green",
                      tscn_int(pb, "theme_override_font_sizes/font_size", 46), tr("УРОВЕНЬ %d").replace("%d", str(level)))
     # 18.1 и 18.2b: светлые «ЗАДАЧА ДНЯ» (вторая строка — серия) и «УРОВНИ» (tone = 2 — PillButton.Tone.LIGHT).
-    for name, sub in (("DailyButton", tr("СЕРИЯ %d").replace("%d", str(streak))), ("LevelsButton", "")):
+    for name, sub in (("DailyButton", tr(daily_sub or "СЕРИЯ %d").replace("%d", str(streak))), ("LevelsButton", "")):
         b = N[name]
         x, y, rw, rh = node_rect(b)
         tone = ("green", "red", "light")[tscn_int(b, "tone", 0)]
@@ -685,8 +686,9 @@ def render_menu(w=720, h=1280, level=12, score=2340, locale="ru", streak=4, lab=
     sp.draw_button(cv, (float(lb["offset_left"]) + float(lb["offset_right"])) / 2,
                    (float(lb["offset_top"]) + float(lb["offset_bottom"])) / 2,
                    float(lb["offset_right"]) - float(lb["offset_left"]), "trophy")
-    return cv.image(), {"logo": tuple(round(v) for v in logo), "logo_cx": round(logo[0] + logo[2] / 2, 1),
-                        "gear": (gx, gy), "score_y": sy}
+    info = {"logo": tuple(round(v) for v in logo), "logo_cx": round(logo[0] + logo[2] / 2, 1),
+            "gear": (gx, gy), "score_y": sy}
+    return (cv if raw else cv.image()), info
 
 
 def draw_score_row(cv, r, w, score, ss, locale):
@@ -1752,6 +1754,84 @@ def render_hearts(offer="AD", w=720, h=1280, locale="ru", note="", skip=False):
                         "title_size": panel_title_size(title), "fits": cy0 >= 0 and cy0 + card_h <= h}
 
 
+# ---------------------------------------------------------------- «Серия под угрозой» (21.4)
+
+STREAK_GD = "scenes/ui/streak_panel.gd"
+STREAK_TSCN = "scenes/ui/streak_panel.tscn"
+
+
+def draw_text_link(cv, cx, cy, text, type_="CardLink"):
+    """CardLink без иконки («Не сейчас» в StreakPanel): только текст цвета font_color, по центру cx."""
+    fs = int(th(type_, "font_sizes", "font_size", 26))
+    sp.draw_digit(cv, text, cx, cy, fs, th(type_, "colors", "font_color"), (0, 0, 0), 0, (0, 0, 0, 0), (0, 0),
+                  font_path=font_of(type_))
+
+
+def render_streak(streak=5, w=720, h=1280, locale="ru", note="", can_save=True):
+    """StreakPanel поверх меню (21.4): в меню вторая строка «ЗАДАЧИ ДНЯ» — «СЕРИЯ N · СПАСТИ»; затемнение Dim,
+    карточка CandyCard шириной CARD_W (высота по содержимому от середины экрана), фиолетовая шапка «СЕРИЯ ПОД УГРОЗОЙ»
+    (ужимается — SettingsPanel.title_size), пояснение (StreakPanel.TEXT или note — NOTE_CLOSED / HeartsPanel.NOTE_FAILED /
+    NOTE_NO_AD),
+    «СПАСТИ СЕРИЮ / СЕРИЯ N» (зелёная со значком ad.png; can_save=False — её нет), «НАЧАТЬ НОВУЮ СЕРИЮ» (светлая
+    NEW_MINOR шрифтом MINOR_FONT или главная зелёная NEW_MAIN шрифтом MAIN_FONT), ссылка «Не сейчас» без иконки. Тень
+    значка не рисуется."""
+    T = po(locale)
+    t = lambda s: T.get(s, s) or s       # noqa: E731
+    N = tscn_nodes(STREAK_TSCN)
+    cv, _ = render_menu(w, h, level=12, score=2340, locale=locale, streak=streak,
+                        daily_sub="СЕРИЯ %d · СПАСТИ", raw=True)
+    dim = tuple(float(x) for x in re.match(r"Color\((.*)\)", N["Dim"]["color"]).group(1).split(","))
+    cv.rgb = cv.rgb * (1 - dim[3]) + np.asarray(dim[:3]) * dim[3]
+
+    src = open(os.path.join(ROOT, "theme", "main_theme.tres"), encoding="utf-8").read()
+    box = re.search(r'id="candy_card"\]\n(.*?)\n\n', src, re.S).group(1)
+    marg = {k: float(v) for k, v in re.findall(r"content_margin_(\w+) = ([\d.]+)", box)}
+    pad_l, pad_r, pad_t, pad_b = (marg.get(k, 0.0) for k in ("left", "right", "top", "bottom"))
+    sep = tscn_int(N["Box"], "theme_override_constants/separation", 4)
+    head_h = tscn_size(N["Title"])[1]
+    card_w = max(gd(SET_GD, "CARD_W"), -2 * float(N["Card"]["offset_left"]))
+    text_room = max(tscn_size(N["Text"])[0], card_w - pad_l - pad_r)
+    card_w = max(card_w, text_room + pad_l + pad_r)
+    inner = card_w - pad_l - pad_r
+    text_font = font_of("CardText")
+    cfs = int(th("CardText", "font_sizes", "font_size", 30))
+    text = t(note or gd_str(STREAK_GD, "TEXT"))
+    lines = wrap_greedy(text, text_font, cfs, text_room)
+    text_h = len(lines) * line_h(cfs) + (len(lines) - 1) * LABEL_SPACING
+    save_w, save_h = tscn_size(N["SaveButton"])
+    nw, nh = gd(STREAK_GD, "NEW_MINOR") if can_save else gd(STREAK_GD, "NEW_MAIN")
+    later_h = max(tscn_size(N["LaterButton"])[1], line_h(th("CardLink", "font_sizes", "font_size", 26)))
+    rows = [text_h] + ([save_h] if can_save else []) + [nh, later_h]
+    content_h = head_h + sum(rows) + sep * len(rows)
+    card_h = max(-2 * float(N["Card"]["offset_top"]), pad_t + content_h + pad_b)
+    cx0, cy0 = w / 2 - card_w / 2, h / 2 - card_h / 2
+    card = (cx0, cy0, card_w, card_h)
+    draw_card(cv, card, "violet", head_h)
+
+    title = t("СЕРИЯ ПОД УГРОЗОЙ")
+    mid = cx0 + pad_l + inner / 2
+    label(cv, title, mid, cy0 + pad_t + head_h / 2, "CardTitle", size=panel_title_size(title))
+    y = cy0 + pad_t + head_h + sep
+    for i, line in enumerate(lines):
+        label(cv, line, mid, y + i * (line_h(cfs) + LABEL_SPACING) + line_h(cfs) / 2, "CardText")
+    y += text_h + sep
+    if can_save:
+        bx = mid - save_w / 2
+        draw_pill_button(cv, (bx, y, save_w, save_h), t("СПАСТИ СЕРИЮ"), "green",
+                         subtitle=t("СЕРИЯ %d").replace("%d", str(streak)))
+        b = N["SaveAdBadge"]
+        l, tp, r, bt = (float(b.get(k, 0.0)) for k in ("offset_left", "offset_top", "offset_right", "offset_bottom"))
+        sp.draw_png(cv, "ad", bx + save_w + l, y + tp, r - l, bt - tp)
+        y += save_h + sep
+        draw_pill_button(cv, (mid - nw / 2, y, nw, nh), t("НАЧАТЬ НОВУЮ СЕРИЮ"), "light", int(gd(STREAK_GD, "MINOR_FONT")))
+    else:
+        draw_pill_button(cv, (mid - nw / 2, y, nw, nh), t("НАЧАТЬ НОВУЮ СЕРИЮ"), "green", int(gd(STREAK_GD, "MAIN_FONT")))
+    y += nh + sep
+    draw_text_link(cv, mid, y + later_h / 2, t("Не сейчас"))
+    return cv.image(), {"card": tuple(round(v) for v in card), "lines": len(lines),
+                        "title_size": panel_title_size(title), "fits": cy0 >= 0 and cy0 + card_h <= h}
+
+
 # ---------------------------------------------------------------- всплывающие сообщения (13.5d)
 
 def toast_style():
@@ -1923,7 +2003,7 @@ def background_checks():
 
 def main(argv):
     every = not any(a in argv for a in ("--win", "--panels", "--toasts", "--menu", "--map", "--leaders", "--lab",
-                                        "--background", "--hearts", "--hearts-bar", "--skip"))
+                                        "--background", "--hearts", "--hearts-bar", "--skip", "--streak"))
     if every or "--background" in argv:
         lines, items = background_checks()
         for x in lines:
@@ -2027,6 +2107,24 @@ def main(argv):
         items.append(("Карта: 7, 9, 10 пропущены", img))
         print("пропуск: карта %s" % info)
         print(sheet(items, "G21_3_skip.png", scale=0.5))
+    if every or "--streak" in argv:
+        # 21.4: «Серия под угрозой» поверх меню — обычное, языки, пояснения, без рекламы, альбом.
+        items = []
+        note_closed = gd_str(STREAK_GD, "NOTE_CLOSED")
+        note_failed = gd_str(HEARTS_GD, "NOTE_FAILED")
+        note_no_ad = gd_str(STREAK_GD, "NOTE_NO_AD")
+        for n, w, h, loc, note, can, title in ((5, 720, 1280, "ru", "", True, "Серия 5"),
+                                               (12, 720, 1280, "en", "", True, "Streak 12 (en)"),
+                                               (30, 720, 1280, "tr", "", True, "Seri 30 (tr)"),
+                                               (5, 720, 1280, "ru", note_closed, True, "NOTE_CLOSED"),
+                                               (5, 720, 1280, "ru", note_failed, True, "NOTE_FAILED"),
+                                               (5, 720, 1280, "ru", note_no_ad, False, "NOTE_NO_AD"),
+                                               (12, 720, 1280, "en", note_no_ad, False, "NOTE_NO_AD (en)"),
+                                               (5, 2276, 1280, "ru", "", True, "Альбом 16:9")):
+            img, info = render_streak(n, w, h, locale=loc, note=note, can_save=can)
+            items.append((title, img))
+            print("серия %d %d×%d %s: %s" % (n, w, h, loc, info))
+        print(sheet(items, "G21_4_streak.png", scale=0.5))
     if every or "--hearts-bar" in argv:
         path, info = render_hearts_bar()
         print("полоса сердец: " + info)

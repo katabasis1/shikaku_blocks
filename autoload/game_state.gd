@@ -24,7 +24,8 @@ const LEADERBOARD_MAX := 1 << 30
 ## v6: ежедневная задача и серия (daily).
 ## v7: лучшее, что Яндекс принял в таблицы лидеров (leaderboard, 16.3), — сброс прогресса его не трогает.
 ## v8: пропущенные за рекламу уровни (level_skipped, 21.3) — список номеров.
-const SAVE_VERSION := 8
+## v9: «заморозка» серии задачи дня (daily.frozen, 21.4) — последний день серии спасён за рекламу, а не решён.
+const SAVE_VERSION := 9
 ## Настройки устройства: хранятся отдельно от прогресса и в облако не уходят.
 const SETTINGS_PATH := "user://settings.cfg"
 ## Шины из default_bus_layout.tres (Audio создаёт их, если файла нет).
@@ -62,6 +63,10 @@ var daily_streak: int = 0
 var daily_best_streak: int = 0
 var daily_last_score: int = 0
 var daily_last_stars: int = 0
+## «Заморозка» (21.4, PLAN 21.4): последний день серии (daily_last_date) не решён, а спасён за рекламу — серия
+## та же, без прибавки, очков и звёзд у дня нет. Решённая задача снимает отметку; две заморозки подряд нельзя
+## (freezable_streak). Меняется через freeze_streak() и complete_daily().
+var daily_frozen: bool = false
 ## Лучшее, что Яндекс принял в таблицы лидеров (16.3): {техническое имя таблицы: значение}. YSDK не отправляет
 ## в таблицу значение не больше этого — после сброса прогресса счёт растёт с нуля, и в таблицу не уходит меньший,
 ## что бы Яндекс с ним ни делал. Это не прогресс: сброс (wipe_progress / reset_progress) его не трогает, облако
@@ -152,8 +157,15 @@ func complete_daily(date_key: String, stars: int, score: int) -> bool:
 		daily_last_score = maxi(0, score)
 		daily_last_stars = clampi(stars, 0, 3)
 		daily_best_streak = maxi(daily_best_streak, daily_streak)
+		daily_frozen = false
 		changed = true
 	else:
+		# Решён сам замороженный день (часы устройства ушли назад): прибавка, которой у заморозки не было.
+		if daily_frozen:
+			daily_frozen = false
+			daily_streak += 1
+			daily_best_streak = maxi(daily_best_streak, daily_streak)
+			changed = true
 		if score > daily_last_score:
 			daily_last_score = score
 			changed = true
@@ -174,6 +186,35 @@ func daily_current_streak(today: String = "") -> int:
 		return 0
 	var gap := DailyChallenge.day_number(key) - DailyChallenge.day_number(daily_last_date)
 	return daily_streak if gap == 0 or gap == 1 else 0
+
+
+## «Заморозка» серии (21.4): какую серию можно спасти за рекламу на дату today (пусто — сегодня по UTC). Пропущен
+## ровно один день — вчерашний (последний день серии — позавчера), серия не меньше min_streak (флаг
+## streak_freeze_min), и последний день серии решён, а не сам заморожен — две заморозки подряд нельзя. 0 — нечего.
+func freezable_streak(today: String = "", min_streak: int = 1) -> int:
+	var key := today if not today.is_empty() else DailyChallenge.current_date_key()
+	if not DailyChallenge.is_valid_date(key) or not DailyChallenge.is_valid_date(daily_last_date):
+		return 0
+	if DailyChallenge.day_number(key) - DailyChallenge.day_number(daily_last_date) != 2:
+		return 0
+	if daily_frozen or daily_streak < maxi(1, min_streak):
+		return 0
+	return daily_streak
+
+
+## Спасти серию (21.4, после рекламы за награду): пропущенный вчерашний день засчитывается без прибавки — серия та же,
+## сегодняшняя задача продолжит её (daily_current_streak сразу снова живая). Нечего спасать — false.
+func freeze_streak(today: String = "") -> bool:
+	var key := today if not today.is_empty() else DailyChallenge.current_date_key()
+	if freezable_streak(key) == 0:
+		return false
+	daily_last_date = DailyChallenge.add_days(key, -1)
+	daily_last_score = 0
+	daily_last_stars = 0
+	daily_frozen = true
+	save_game()
+	progress_changed.emit()
+	return true
 
 
 func daily_is_completed(date_key: String = "") -> bool:
@@ -389,6 +430,7 @@ func get_save_data() -> Dictionary:
 			"best_streak": daily_best_streak,
 			"score": daily_last_score,
 			"stars": daily_last_stars,
+			"frozen": daily_frozen,
 		},
 		"leaderboard": leaderboard_sent.duplicate(),
 	}
@@ -409,6 +451,7 @@ func apply_save_data(data: Dictionary) -> void:
 	daily_best_streak = p.daily.best_streak
 	daily_last_score = p.daily.score
 	daily_last_stars = p.daily.stars
+	daily_frozen = p.daily.frozen
 	leaderboard_sent = p.sent
 	_recount_total()
 	progress_changed.emit()
@@ -505,7 +548,7 @@ func _parse_save(data: Dictionary) -> Dictionary:
 
 static func _daily_from_save(raw: Variant) -> Dictionary:
 	if not raw is Dictionary:
-		return {"date": "", "streak": 0, "best_streak": 0, "score": 0, "stars": 0}
+		return {"date": "", "streak": 0, "best_streak": 0, "score": 0, "stars": 0, "frozen": false}
 	var d: Dictionary = raw
 	var date := str(d.get("date", ""))
 	if not date.is_empty() and not DailyChallenge.is_valid_date(date):
@@ -516,6 +559,8 @@ static func _daily_from_save(raw: Variant) -> Dictionary:
 		"best_streak": maxi(0, int(d.get("best_streak", 0))),
 		"score": maxi(0, int(d.get("score", 0))),
 		"stars": clampi(int(d.get("stars", 0)), 0, 3),
+		# До v9 заморозки не было; без даты отметка ничего не значит; не bool (мусор) — нет.
+		"frozen": not date.is_empty() and d.get("frozen", false) is bool and bool(d.get("frozen", false)),
 	}
 
 
@@ -557,8 +602,13 @@ func _merge_daily(cloud: Dictionary) -> bool:
 		daily_streak = int(cloud.get("streak", 0))
 		daily_last_score = int(cloud.get("score", 0))
 		daily_last_stars = int(cloud.get("stars", 0))
+		daily_frozen = bool(cloud.get("frozen", false))
 		changed = true
 	elif cloud_date == daily_last_date:
+		# Один день: на одном устройстве заморожен, на другом решён — решён (21.4); серия — большая из двух.
+		if daily_frozen and not bool(cloud.get("frozen", false)):
+			daily_frozen = false
+			changed = true
 		var streak := int(cloud.get("streak", 0))
 		var score := int(cloud.get("score", 0))
 		var stars := int(cloud.get("stars", 0))
@@ -661,6 +711,7 @@ func reset_progress() -> void:
 	daily_best_streak = 0
 	daily_last_score = 0
 	daily_last_stars = 0
+	daily_frozen = false
 	_recount_total()
 	save_game()
 	progress_changed.emit()

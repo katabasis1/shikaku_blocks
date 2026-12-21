@@ -147,6 +147,30 @@ msgstr "SERİ %d"
 msgid "СЕРИЯ %d · ГОТОВО"
 msgstr "SERİ %d · TAMAM"
 
+msgid "СЕРИЯ %d · СПАСТИ"
+msgstr "SERİ %d · KURTAR"
+
+msgid "СЕРИЯ ПОД УГРОЗОЙ"
+msgstr "SERİ TEHLİKEDE"
+
+msgid "Вчера задача дня не решена. Посмотри рекламу — и серия продолжится"
+msgstr "Dünkü günün görevi çözülmedi. Reklam izle, serin devam etsin"
+
+msgid "СПАСТИ СЕРИЮ"
+msgstr "SERİYİ KURTAR"
+
+msgid "НАЧАТЬ НОВУЮ СЕРИЮ"
+msgstr "YENİ SERİ BAŞLAT"
+
+msgid "Не сейчас"
+msgstr "Şimdi değil"
+
+msgid "Серия сохраняется, если досмотреть рекламу до конца"
+msgstr "Seriyi kurtarmak için reklamı sonuna kadar izle"
+
+msgid "Реклама сейчас недоступна. Можно начать новую серию"
+msgstr "Reklam şu anda kullanılamıyor. Yeni bir seri başlatabilirsin"
+
 msgid "ЗАДАЧА ДНЯ"
 msgstr "GÜNÜN GÖREVİ"
 

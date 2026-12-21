@@ -11,6 +11,7 @@
 [ext_resource type="FontFile" path="res://assets/fonts/nunito_black.ttf" id="9_nunito"]
 [ext_resource type="Script" path="res://scenes/menu/menu_logo.gd" id="10_logo"]
 [ext_resource type="Texture2D" path="res://assets/icons/trophy.png" id="20_trophy"]
+[ext_resource type="PackedScene" path="res://scenes/ui/streak_panel.tscn" id="21_streak_panel"]
 
 [sub_resource type="Animation" id="Animation_idle"]
 resource_name = "idle"
@@ -223,6 +224,11 @@ script = ExtResource("7_candy")
 libraries/ = SubResource("AnimationLibrary_menu")
 
 [node name="SettingsPanel" parent="." instance=ExtResource("6_settings_panel")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+
+[node name="StreakPanel" parent="." instance=ExtResource("21_streak_panel")]
 unique_name_in_owner = true
 visible = false
 layout_mode = 1

@@ -99,6 +99,21 @@ STRINGS = {
     "ИГРАТЬ": ("PLAY", "OYNA"),
     "СЕРИЯ %d": ("STREAK %d", "SERİ %d"),
     "СЕРИЯ %d · ГОТОВО": ("STREAK %d · DONE", "SERİ %d · TAMAM"),  # 18.1f: задача дня уже пройдена
+    # «Заморозка» серии (21.4): вторая строка «ЗАДАЧИ ДНЯ» в меню и окно «Серия под угрозой» (streak_panel).
+    "СЕРИЯ %d · СПАСТИ": ("STREAK %d · SAVE", "SERİ %d · KURTAR"),
+    "СЕРИЯ ПОД УГРОЗОЙ": ("STREAK IN DANGER", "SERİ TEHLİKEDE"),
+    "Вчера задача дня не решена. Посмотри рекламу — и серия продолжится": (
+        "Yesterday's daily puzzle went unsolved. Watch an ad to keep your streak going",
+        "Dünkü günün görevi çözülmedi. Reklam izle, serin devam etsin"),
+    "СПАСТИ СЕРИЮ": ("SAVE STREAK", "SERİYİ KURTAR"),
+    "НАЧАТЬ НОВУЮ СЕРИЮ": ("START A NEW STREAK", "YENİ SERİ BAŞLAT"),
+    "Не сейчас": ("Not now", "Şimdi değil"),
+    "Серия сохраняется, если досмотреть рекламу до конца": (
+        "The streak is saved only if you watch the ad to the end",
+        "Seriyi kurtarmak için reklamı sonuna kadar izle"),
+    "Реклама сейчас недоступна. Можно начать новую серию": (
+        "Ads are unavailable right now. You can start a new streak",
+        "Reklam şu anda kullanılamıyor. Yeni bir seri başlatabilirsin"),
     # 18.1f: заголовок шапки задачи дня; с 12.10 — и кнопка меню (была «ЕЖЕДНЕВНАЯ» / DAILY / GÜNLÜK). Кнопка
     # 440×110, шрифт 44, без ужатия (selftest 18.2b): «GÜNLÜK BULMACA» ≈ 431 px не влезает в 385 — «GÜNÜN GÖREVİ».
     "ЗАДАЧА ДНЯ": ("DAILY PUZZLE", "GÜNÜN GÖREVİ"),

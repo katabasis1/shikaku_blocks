@@ -71,6 +71,14 @@ static func next_streak(last_date: String, current_date: String, old_streak: int
 	return 1
 
 
+## Дата на days дней позже date_key (days < 0 — раньше), тот же формат YYYY-MM-DD; дата неверна — "".
+## «Заморозка» серии (21.4) берёт так вчерашний день.
+static func add_days(date_key: String, days: int) -> String:
+	if not is_valid_date(date_key):
+		return ""
+	return Time.get_date_string_from_unix_time(Time.get_unix_time_from_datetime_string(date_key) + days * 86400)
+
+
 static func _leap(year: int) -> bool:
 	return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
 

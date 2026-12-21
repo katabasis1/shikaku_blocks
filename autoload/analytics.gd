@@ -18,7 +18,9 @@ extends Node
 ## hearts_out — сердца кончились (сколько блоков на поле), revive — каждое нажатие «Продолжить» в окне «Сердца
 ## закончились» (чем кончилось); в итогах попытки на уровне с сердцами — hearts «осталось/всего». Отмены у игрока
 ## нет (20.1a) — цели undo больше нет. Ежедневная задача — цели daily_start / daily_win / daily_exit /
-## daily_restart, ключ "day" вместо номера уровня. «Лаборатория» (отладка) не считается.
+## daily_restart, ключ "day" вместо номера уровня. «Лаборатория» (отладка) не считается. «Заморозка» серии задачи дня
+## (21.4) — цель streak_freeze: окно «Серия под угрозой» показано и чем кончилось (STREAK_FREEZE_RESULTS), значение —
+## длина спасаемой серии.
 ##
 ## Версия и ошибки (21.9): номер версии — application/config/version в project.godot (version(); он же — первый раздел
 ## CHANGELOG.md, сверяет check_gd.py), уходит в game_ready и в цели error. Ошибки у игроков ловит ErrorLogger
@@ -40,6 +42,10 @@ const DAILY_KEY := "day"
 ## сердце дано; free — сердце дано бесплатно (рекламы нет или она не показалась, флаг revive_free_on_fail);
 ## closed — закрыл рекламу раньше награды; not_shown — реклама не показалась, а бесплатное уже брали.
 const REVIVE_RESULTS: Array[String] = ["rewarded", "free", "closed", "not_shown"]
+## Итоги окна «Серия под угрозой» (цель streak_freeze, 21.4): offer — окно показано; rewarded — досмотрел рекламу,
+## серия спасена; closed — закрыл рекламу раньше награды; not_shown — реклама не показалась; declined — «Начать новую
+## серию» (задача дня без спасения). «Не сейчас» — без цели: предложение остаётся.
+const STREAK_FREEZE_RESULTS: Array[String] = ["offer", "rewarded", "closed", "not_shown", "declined"]
 ## Цель error (21.9): не больше ERROR_LIMIT за запуск (то же число — ERROR_LIMIT в web/shell.html, сверяет
 ## check_shell.py), текст «место текст» — не длиннее ERROR_TEXT_MAX.
 const ERROR_LIMIT := 5
@@ -300,6 +306,12 @@ func tutorial_step(skill: int) -> void:
 func ad(kind: StringName, result: String) -> void:
 	var goal_id := "ad_" + String(kind)
 	goal(goal_id, {goal_id: result})
+
+
+## «Заморозка» серии задачи дня (21.4): streak_freeze — result (STREAK_FREEZE_RESULTS) и длина спасаемой серии:
+## {"streak_freeze": {"rewarded": 5}} — в отчёте streak_freeze → rewarded → 5.
+func streak_freeze(result: String, streak: int) -> void:
+	goal("streak_freeze", {"streak_freeze": {result: streak}})
 
 
 ## Итог запроса отзыва (YSDK, feedback): "sent", "closed" или причина отказа Яндекса (no_auth, game_rated, …).

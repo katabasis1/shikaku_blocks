@@ -48,6 +48,11 @@ const DEFAULT_REVIVE_FREE_ON_FAIL := 1
 ## основного пути (GameState.level), не задача дня и не «Лаборатория»; уровень без звёзд и очков открывает следующий.
 const DEFAULT_SKIP_LEVEL := 1
 const DEFAULT_SKIP_AFTER_OUTS := 2
+## «Заморозка» серии задачи дня за рекламу (21.4, PLAN 21.4): пропущен ровно один день — «ЗАДАЧА ДНЯ» в меню сначала
+## предлагает спасти серию (1 / 0), если серия не короче streak_freeze_min дней. Две заморозки подряд нельзя
+## (GameState.freezable_streak).
+const DEFAULT_STREAK_FREEZE := 1
+const DEFAULT_STREAK_FREEZE_MIN := 2
 ## Пределы флагов Remote Config (16.2a): значение вне пределов прижимается к краю, не число — значение по умолчанию.
 const FLAG_FROM_LEVEL_MIN := 1
 const FLAG_FROM_LEVEL_MAX := 1000
@@ -58,6 +63,7 @@ const FLAG_FREE_HINTS_MAX := 5
 const FLAG_HEARTS_MAX := 5
 const FLAG_REVIVE_MAX := 10
 const FLAG_SKIP_AFTER_OUTS_MAX := 10
+const FLAG_STREAK_FREEZE_MIN_MAX := 30
 ## Сама игра просит оценку в момент победы на уровнях REVIEW_FROM_LEVEL..REVIEW_TO_LEVEL (12.10b: было 5–7 — слишком
 ## рано, игрок ещё не втянулся). Раньше — только кнопка «Оценить игру» в настройках (после обучения).
 const REVIEW_FROM_LEVEL := 11
@@ -294,6 +300,8 @@ var _revive_max: int = DEFAULT_REVIVE_MAX
 var _revive_free_on_fail: bool = DEFAULT_REVIVE_FREE_ON_FAIL != 0
 var _skip_level: bool = DEFAULT_SKIP_LEVEL != 0
 var _skip_after_outs: int = DEFAULT_SKIP_AFTER_OUTS
+var _streak_freeze: bool = DEFAULT_STREAK_FREEZE != 0
+var _streak_freeze_min: int = DEFAULT_STREAK_FREEZE_MIN
 var flags_ready: bool = false
 ## Запрос оценки (requestReview) в этой сессии ушёл: Яндекс даёт один. Гостю (ответ NO_AUTH) окна не было — запрос
 ## не потрачен, флаг снимается.
@@ -791,6 +799,16 @@ func skip_after_outs() -> int:
 	return _skip_after_outs
 
 
+## «Заморозка» серии задачи дня за рекламу (флаг streak_freeze, 21.4).
+func streak_freeze() -> bool:
+	return _streak_freeze
+
+
+## Самая короткая серия, которую предлагают спасти (флаг streak_freeze_min, 21.4): 2 — серию из одного дня не спасают.
+func streak_freeze_min() -> int:
+	return _streak_freeze_min
+
+
 ## Один запрос за сессию; запомнится (GameState.review_prompted) по ответу — событие review. true — запрос ушёл.
 func _request_review() -> bool:
 	if not is_available or _bridge == null or _review_requested_this_session:
@@ -854,6 +872,8 @@ static func flag_defaults() -> Dictionary:
 		"revive_free_on_fail": str(DEFAULT_REVIVE_FREE_ON_FAIL),
 		"skip_level": str(DEFAULT_SKIP_LEVEL),
 		"skip_after_outs": str(DEFAULT_SKIP_AFTER_OUTS),
+		"streak_freeze": str(DEFAULT_STREAK_FREEZE),
+		"streak_freeze_min": str(DEFAULT_STREAK_FREEZE_MIN),
 	}
 
 
@@ -886,4 +906,6 @@ func _apply_flags(data: Variant) -> void:
 	_revive_free_on_fail = flag_int(flags, "revive_free_on_fail", DEFAULT_REVIVE_FREE_ON_FAIL, 0, 1) != 0
 	_skip_level = flag_int(flags, "skip_level", DEFAULT_SKIP_LEVEL, 0, 1) != 0
 	_skip_after_outs = flag_int(flags, "skip_after_outs", DEFAULT_SKIP_AFTER_OUTS, 1, FLAG_SKIP_AFTER_OUTS_MAX)
+	_streak_freeze = flag_int(flags, "streak_freeze", DEFAULT_STREAK_FREEZE, 0, 1) != 0
+	_streak_freeze_min = flag_int(flags, "streak_freeze_min", DEFAULT_STREAK_FREEZE_MIN, 1, FLAG_STREAK_FREEZE_MIN_MAX)
 	flags_ready = true

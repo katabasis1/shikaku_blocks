@@ -147,6 +147,30 @@ msgstr "STREAK %d"
 msgid "СЕРИЯ %d · ГОТОВО"
 msgstr "STREAK %d · DONE"
 
+msgid "СЕРИЯ %d · СПАСТИ"
+msgstr "STREAK %d · SAVE"
+
+msgid "СЕРИЯ ПОД УГРОЗОЙ"
+msgstr "STREAK IN DANGER"
+
+msgid "Вчера задача дня не решена. Посмотри рекламу — и серия продолжится"
+msgstr "Yesterday's daily puzzle went unsolved. Watch an ad to keep your streak going"
+
+msgid "СПАСТИ СЕРИЮ"
+msgstr "SAVE STREAK"
+
+msgid "НАЧАТЬ НОВУЮ СЕРИЮ"
+msgstr "START A NEW STREAK"
+
+msgid "Не сейчас"
+msgstr "Not now"
+
+msgid "Серия сохраняется, если досмотреть рекламу до конца"
+msgstr "The streak is saved only if you watch the ad to the end"
+
+msgid "Реклама сейчас недоступна. Можно начать новую серию"
+msgstr "Ads are unavailable right now. You can start a new streak"
+
 msgid "ЗАДАЧА ДНЯ"
 msgstr "DAILY PUZZLE"
 

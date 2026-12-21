@@ -244,6 +244,7 @@ func _run() -> void:
 	await _test_settings_panel()
 	await _test_audio()
 	await _test_menu()
+	await _test_streak_freeze()
 	await _test_first_launch()
 	await _test_level_map()
 	await _test_chapters()
@@ -941,6 +942,225 @@ func _test_daily() -> void:
 	print("  UTC-дата, детерминированный уровень, серия и повтор в тот же день")
 
 
+## «Заморозка» серии задачи дня (21.4, PLAN 21.4). Модель — GameState: спасти можно, только когда пропущен ровно
+## вчерашний день, серия не короче порога и последний день серии решён (две заморозки подряд нельзя); спасённая серия
+## жива, сегодняшняя задача продолжает её; заморозка переживает JSON, файл и облако (решённый день сильнее
+## замороженного). Меню (живое, ребёнком теста; FakeBridge вместо Яндекса): вторая строка «ЗАДАЧИ ДНЯ» —
+## «СЕРИЯ N · СПАСТИ», нажатие открывает окно «Серия под угрозой» (цель streak_freeze offer); «Спасти серию» —
+## реклама за награду; закрыл раньше — пояснение NOTE_CLOSED, не показалась — HeartsPanel.NOTE_FAILED (рекламы больше
+## нет — NOTE_NO_AD, «Спасти» уходит), серия не спасена;
+## досмотрел (Menu.after_streak_ad — без перехода в игру) — серия спасена, окно закрыто. «Начать новую серию»
+## (Menu.decline_streak) — цель declined, сегодня больше не предлагаем. Без флага, без рекламы, серия короче порога —
+## окна нет. Прогресс и флаги — как были.
+func _test_streak_freeze() -> void:
+	_section("«Заморозка» серии задачи дня (21.4)")
+	var old := GameState.get_save_data()
+	var d0 := "2026-10-10"
+	var d := func(k: int) -> String:
+		return DailyChallenge.add_days(d0, k)
+	_check(d.call(1) == "2026-10-11" and d.call(-10) == "2026-09-30" and DailyChallenge.add_days("x", 1).is_empty(),
+			"DailyChallenge.add_days: %s / %s" % [d.call(1), d.call(-10)])
+	GameState.reset_progress()
+	_check(GameState.freezable_streak(d.call(2)) == 0 and not GameState.freeze_streak(d.call(2)),
+			"без задач дня есть что спасать")
+	for k in 3:
+		GameState.complete_daily(d.call(k), 3, 100)
+	# Серия 3 (d0…d2): спасти можно только на d4 (пропущен один d3), не на d3 и не на d5; порог — streak_freeze_min.
+	var can := [GameState.freezable_streak(d.call(3)), GameState.freezable_streak(d.call(4)),
+			GameState.freezable_streak(d.call(5)), GameState.freezable_streak(d.call(4), 3),
+			GameState.freezable_streak(d.call(4), 4)]
+	_check(can == [0, 3, 0, 3, 0], "что можно спасти на d3 / d4 / d5 / d4 с порогом 3 / 4: %s (ждали [0, 3, 0, 3, 0])"
+			% str(can))
+	_check(GameState.daily_current_streak(d.call(4)) == 0, "пропущенный день не обнулил живую серию")
+	_check(GameState.freeze_streak(d.call(4)) and GameState.daily_frozen and GameState.daily_last_date == d.call(3)
+			and GameState.daily_streak == 3 and GameState.daily_current_streak(d.call(4)) == 3
+			and not GameState.daily_is_completed(d.call(4)) and GameState.daily_best_streak == 3,
+			"заморозка на d4: последний день %s, заморожен %s, серия %d, живая %d" % [GameState.daily_last_date,
+			GameState.daily_frozen, GameState.daily_streak, GameState.daily_current_streak(d.call(4))])
+	_check(GameState.freezable_streak(d.call(4)) == 0 and not GameState.freeze_streak(d.call(4)),
+			"после заморозки можно спасать ещё раз")
+	# Две заморозки подряд нельзя: d4 снова пропущен — на d5 спасать нечего.
+	_check(GameState.freezable_streak(d.call(5)) == 0, "две заморозки подряд")
+	# Сохранение: заморозка переживает JSON (облако) и файл; v9, старые сохранения — без заморозки.
+	var data := GameState.get_save_data()
+	var json_data: Variant = JSON.parse_string(JSON.stringify(data))
+	GameState.daily_frozen = false
+	GameState.apply_save_data(json_data)
+	_check(int(data.get("version", 0)) == GameState.SAVE_VERSION and GameState.SAVE_VERSION >= 9
+			and GameState.daily_frozen and GameState.daily_last_date == d.call(3),
+			"заморозка после круга через JSON: заморожен %s, день %s, версия %d" % [GameState.daily_frozen,
+			GameState.daily_last_date, int(data.get("version", 0))])
+	GameState.save_game()
+	GameState.daily_frozen = false
+	GameState.load_game()
+	_check(GameState.daily_frozen, "заморозка потерялась после записи в файл")
+	# Облако: тот же день решён на другом устройстве — решён (заморозки нет), серия — большая.
+	var frozen_save := GameState.get_save_data()
+	_check(GameState._merge_daily({"date": d.call(3), "streak": 4, "score": 120, "stars": 3, "frozen": false})
+			and not GameState.daily_frozen and GameState.daily_streak == 4,
+			"облако с решённым днём не сняло заморозку: заморожен %s, серия %d" % [GameState.daily_frozen,
+			GameState.daily_streak])
+	GameState.apply_save_data(frozen_save)
+	_check(not GameState._merge_daily({"date": d.call(3), "streak": 3, "score": 0, "stars": 0, "frozen": true})
+			and GameState.daily_frozen, "облако с тем же замороженным днём что-то поменяло")
+	GameState.reset_progress()
+	_check(GameState._merge_daily({"date": d.call(3), "streak": 3, "score": 0, "stars": 0, "frozen": true})
+			and GameState.daily_frozen and GameState.daily_current_streak(d.call(4)) == 3,
+			"заморозка из облака не пришла на чистое устройство")
+	GameState.apply_save_data(frozen_save)
+	# Сегодняшняя задача продолжает спасённую серию; решить сам замороженный день (часы назад) — прибавка.
+	GameState.complete_daily(d.call(4), 2, 90)
+	_check(GameState.daily_streak == 4 and not GameState.daily_frozen and GameState.daily_best_streak == 4,
+			"задача после заморозки: серия %d, заморожен %s, лучшая %d (ждали 4, нет, 4)" % [GameState.daily_streak,
+			GameState.daily_frozen, GameState.daily_best_streak])
+	GameState.apply_save_data(frozen_save)
+	GameState.complete_daily(d.call(3), 3, 100)
+	_check(GameState.daily_streak == 4 and not GameState.daily_frozen and GameState.daily_last_score == 100,
+			"решён сам замороженный день: серия %d, заморожен %s" % [GameState.daily_streak, GameState.daily_frozen])
+	GameState.apply_save_data(old)
+	await _streak_freeze_menu()
+	GameState.apply_save_data(old)
+	GameState.save_game()
+	print("  спасти — только пропущенный вчерашний день, порог, без двух подряд; сохранение и облако; окно в меню")
+
+
+func _streak_freeze_menu() -> void:
+	var saved_ya: Array = [YSDK._bridge, YSDK.is_available, YSDK._last_rewarded_ms, YSDK._streak_freeze,
+			YSDK._streak_freeze_min]
+	var today := DailyChallenge.current_date_key()
+	GameState.reset_progress()
+	GameState.daily_streak = 5
+	GameState.daily_best_streak = 5
+	GameState.daily_last_date = DailyChallenge.add_days(today, -2)
+	GameState.daily_frozen = false
+	var menu = (load(MENU_SCENE) as PackedScene).instantiate()  # без типа: у меню нет class_name
+	add_child(menu)
+	await _frames(2)
+	# Подделка Яндекса — после появления меню: оно сообщает «игра загружена» мосту, а у FakeBridge этого нет.
+	var fake := FakeBridge.new()
+	YSDK._bridge = fake
+	YSDK.is_available = true
+	YSDK._streak_freeze = true
+	YSDK._streak_freeze_min = 2
+	menu.set(&"_freeze_declined", "")
+	var sp: StreakPanel = menu.streak_panel
+	_check(menu.freeze_offer() == 5 and menu.daily_subtitle() == tr("СЕРИЯ %d · СПАСТИ") % 5,
+			"меню: серию 5 не предлагают спасти: %d, «%s»" % [menu.freeze_offer(), menu.daily_subtitle()])
+	# Без флага, без рекламы, серия короче порога — не предлагаем, вторая строка обычная.
+	YSDK._streak_freeze = false
+	var no_flag: int = menu.freeze_offer()
+	YSDK._streak_freeze = true
+	YSDK.is_available = false
+	var no_ad: int = menu.freeze_offer()
+	YSDK.is_available = true
+	YSDK._streak_freeze_min = 6
+	var short: int = menu.freeze_offer()
+	var short_sub: String = menu.daily_subtitle()
+	YSDK._streak_freeze_min = 2
+	_check(no_flag == 0 and no_ad == 0 and short == 0 and short_sub == tr("СЕРИЯ %d") % 0,
+			"меню: без флага / рекламы / ниже порога предлагают %d / %d / %d, «%s»" % [no_flag, no_ad, short, short_sub])
+	# «ЗАДАЧА ДНЯ» — окно, а не задача: кнопки, значок рекламы, цель offer.
+	Analytics.journal.clear()
+	GameState.daily_requested = false
+	menu._on_daily_pressed()
+	await _frames(1)
+	_check(sp.visible and sp.streak == 5 and sp.save_button.visible and sp.ad_badge.visible
+			and sp.save_button.subtitle == tr("СЕРИЯ %d") % 5 and sp.new_button.tone == PillButton.Tone.LIGHT
+			and sp.text_label.text == tr(StreakPanel.TEXT) and not GameState.daily_requested
+			and not Transition.is_busy() and _goal_values("streak_freeze", "offer") == [5],
+			"«ЗАДАЧА ДНЯ» не открыла окно «Серия под угрозой»: видно %s, серия %d, цель %s" % [sp.visible, sp.streak,
+			str(_goal_values("streak_freeze", "offer"))])
+	# Закрыл рекламу раньше награды — пояснение, серия не спасена.
+	sp.save_button.pressed.emit()
+	_check(sp.busy and sp.save_button.disabled and sp.new_button.disabled and YSDK._ad_kind == YSDK.AD_REWARDED
+			and fake.other.has("showRewarded"), "«Спасти серию» не открыл рекламу: %s" % YSDK._ad_kind)
+	YSDK._handle_event("rew_open", null)
+	YSDK._handle_event("rew_close", null)
+	_check(sp.visible and not sp.busy and sp.note == StreakPanel.NOTE_CLOSED and sp.save_button.visible
+			and not GameState.daily_frozen and _goal_values("streak_freeze", "closed") == [5],
+			"закрыл рекламу за серию раньше награды: видно %s, пояснение «%s», заморожен %s" % [sp.visible, sp.note,
+			GameState.daily_frozen])
+	# Не показалась, реклама вообще есть — пояснение NOTE_FAILED, «Спасти серию» остаётся (попробовать ещё раз).
+	sp.save_button.pressed.emit()
+	YSDK._finish_ad("timeout")
+	_check(sp.visible and not sp.busy and sp.note == HeartsPanel.NOTE_FAILED and sp.save_button.visible
+			and sp.new_button.tone == PillButton.Tone.LIGHT and _goal_values("streak_freeze", "not_shown") == [5],
+			"реклама за серию не показалась: пояснение «%s», «Спасти» %s, тон «Начать новую» %d" % [sp.note,
+			sp.save_button.visible, sp.new_button.tone])
+	# Не показалась, и рекламы больше нет — NOTE_NO_AD, «Спасти» уходит, «Начать новую серию» — главная.
+	sp.save_button.pressed.emit()
+	YSDK.is_available = false
+	YSDK._finish_ad("timeout")
+	_check(sp.visible and sp.note == StreakPanel.NOTE_NO_AD and not sp.save_button.visible
+			and sp.new_button.tone == PillButton.Tone.GREEN and _goal_values("streak_freeze", "not_shown") == [5, 5],
+			"реклама за серию не показалась, рекламы нет: пояснение «%s», «Спасти» %s, тон «Начать новую» %d" % [sp.note,
+			sp.save_button.visible, sp.new_button.tone])
+	YSDK.is_available = true
+	# Досмотрел — серия спасена, окно закрыто, пора в задачу дня (переход в игру тест не делает).
+	sp.open(5)
+	_check(menu.after_streak_ad(true) and not sp.visible and GameState.daily_frozen
+			and GameState.daily_current_streak() == 5 and _goal_values("streak_freeze", "rewarded") == [5]
+			and menu.freeze_offer() == 0 and menu.daily_subtitle() == tr("СЕРИЯ %d") % 5,
+			"досмотрел рекламу за серию: окно %s, заморожен %s, живая %d, «%s»" % [sp.visible, GameState.daily_frozen,
+			GameState.daily_current_streak(), menu.daily_subtitle()])
+	# «Начать новую серию»: цель declined, сегодня больше не предлагаем; «Не сейчас» / Esc — окно закрыто, без цели.
+	GameState.daily_last_date = DailyChallenge.add_days(today, -2)
+	GameState.daily_frozen = false
+	sp.open(5)
+	var goals_before := Analytics.count("streak_freeze")
+	sp.later_button.pressed.emit()
+	_check(not sp.visible and Analytics.count("streak_freeze") == goals_before and menu.freeze_offer() == 5,
+			"«Не сейчас»: окно %s, целей %d → %d" % [sp.visible, goals_before, Analytics.count("streak_freeze")])
+	sp.open(5)
+	_check(menu.decline_streak() and not sp.visible and _goal_values("streak_freeze", "declined") == [5]
+			and menu.freeze_offer() == 0 and menu.daily_subtitle() == tr("СЕРИЯ %d") % 0 and not GameState.daily_frozen,
+			"«Начать новую серию»: окно %s, цель %s, предлагают снова %d" % [sp.visible,
+			str(_goal_values("streak_freeze", "declined")), menu.freeze_offer()])
+	# Тексты окна во всех языках: заголовок в шапку, пояснение не длиннее трёх строк.
+	var saved_loc := TranslationServer.get_locale()
+	sp.open(12)
+	for loc in ["ru", "en", "tr"]:
+		TranslationServer.set_locale(loc)
+		await _frames(2)
+		var t: Label = sp.title_label
+		var room := SettingsPanel.CARD_W - 2.0 * SettingsPanel.CARD_PAD
+		var w := t.get_theme_font(&"font").get_string_size(t.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				t.get_theme_font_size(&"font_size")).x
+		var lines := [sp.text_label.get_line_count()]
+		for msgid: String in [StreakPanel.NOTE_CLOSED, HeartsPanel.NOTE_FAILED, StreakPanel.NOTE_NO_AD]:
+			sp.set_note(msgid)
+			lines.append(sp.text_label.get_line_count())
+		sp.set_note("")
+		_check(w <= room + 0.5 and lines.max() <= 3 and sp.save_button.subtitle == tr("СЕРИЯ %d") % 12,
+				"окно «Серия под угрозой» (%s): заголовок %.0f из %.0f px, строк в пояснениях %s" % [loc, w, room,
+				str(lines)])
+		# Подписи таблеток влезают, и карточка не шире CARD_W (свой текст Button шире кнопки раздул бы её) — и когда
+		# рекламы нет и «НАЧАТЬ НОВУЮ СЕРИЮ» главная (NEW_MAIN, MAIN_FONT).
+		_check_pill_caption(sp.save_button, tr("СПАСТИ СЕРИЮ"), "«Серия под угрозой» (%s)" % loc)
+		_check_pill_caption(sp.new_button, tr("НАЧАТЬ НОВУЮ СЕРИЮ"), "«Серия под угрозой» (%s)" % loc)
+		var card_w := [sp.card.size.x]
+		sp.set_can_save(false)
+		await _frames(2)
+		_check_pill_caption(sp.new_button, tr("НАЧАТЬ НОВУЮ СЕРИЮ"), "«Серия под угрозой», рекламы нет (%s)" % loc)
+		card_w.append(sp.card.size.x)
+		sp.set_can_save(true)
+		_check(card_w.max() <= SettingsPanel.CARD_W + 0.5 and sp.new_button.custom_minimum_size == StreakPanel.NEW_MINOR,
+				"окно «Серия под угрозой» (%s): карточка шире %.0f px: %s" % [loc, SettingsPanel.CARD_W, str(card_w)])
+	TranslationServer.set_locale(saved_loc)
+	sp.close()
+	menu.set(&"_freeze_declined", "")
+	if YSDK._ad_kind != YSDK.AD_NONE:
+		YSDK._finish_ad("timeout")
+	menu.queue_free()
+	await _frames(1)
+	YSDK._bridge = saved_ya[0]
+	YSDK.is_available = saved_ya[1]
+	YSDK._last_rewarded_ms = saved_ya[2]
+	YSDK._streak_freeze = saved_ya[3]
+	YSDK._streak_freeze_min = saved_ya[4]
+	GameState.daily_requested = false
+
+
 ## Поколения прогресса: сброс из настроек не возвращается облаком, а облако
 ## нового поколения (сброс на другом устройстве) заменяет локальный прогресс.
 func _test_epoch() -> void:
@@ -1169,7 +1389,7 @@ func _test_yandex_features() -> void:
 			"interstitial_first_after_ms": "240000",
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
 			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1",
-			"skip_level": "1", "skip_after_outs": "2"},
+			"skip_level": "1", "skip_after_outs": "2", "streak_freeze": "1", "streak_freeze_min": "2"},
 			"флаги по умолчанию: %s" % str(defaults))
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK._free_hints,
 			YSDK.flags_ready]
@@ -1222,6 +1442,19 @@ func _test_yandex_features() -> void:
 	YSDK._handle_event("flags", {"skip_level": "abc", "skip_after_outs": "99"})
 	_check(YSDK.skip_level() and YSDK.skip_after_outs() == YSDK.FLAG_SKIP_AFTER_OUTS_MAX,
 			"мусорные флаги пропуска: %s / %d" % [YSDK.skip_level(), YSDK.skip_after_outs()])
+	# «Заморозка» серии (21.4): streak_freeze — 0 / 1, streak_freeze_min — 1…FLAG_STREAK_FREEZE_MIN_MAX, мусор — по умолчанию.
+	YSDK._handle_event("flags", null)
+	_check(YSDK.streak_freeze() and YSDK.streak_freeze_min() == 2, "флаги заморозки по умолчанию: %s / %d"
+			% [YSDK.streak_freeze(), YSDK.streak_freeze_min()])
+	YSDK._handle_event("flags", {"streak_freeze": "0", "streak_freeze_min": "5"})
+	_check(not YSDK.streak_freeze() and YSDK.streak_freeze_min() == 5, "флаги заморозки из консоли: %s / %d"
+			% [YSDK.streak_freeze(), YSDK.streak_freeze_min()])
+	YSDK._handle_event("flags", {"streak_freeze": "-1", "streak_freeze_min": "0"})
+	_check(not YSDK.streak_freeze() and YSDK.streak_freeze_min() == 1, "флаги заморозки вне пределов: %s / %d"
+			% [YSDK.streak_freeze(), YSDK.streak_freeze_min()])
+	YSDK._handle_event("flags", {"streak_freeze": "abc", "streak_freeze_min": "999"})
+	_check(YSDK.streak_freeze() and YSDK.streak_freeze_min() == YSDK.FLAG_STREAK_FREEZE_MIN_MAX,
+			"мусорные флаги заморозки: %s / %d" % [YSDK.streak_freeze(), YSDK.streak_freeze_min()])
 	YSDK._handle_event("flags", null)
 	YSDK.interstitial_from_level = saved_flags[0]
 	YSDK.interstitial_interval_ms = saved_flags[1]
@@ -2234,7 +2467,8 @@ func _test_menu() -> void:
 				and not (menu.daily_button as Node).is_ancestor_of(l) \
 				and not (menu.levels_button as Node).is_ancestor_of(l) \
 				and not (menu.lab_button != null and (menu.lab_button as Node).is_ancestor_of(l)) \
-				and not (menu.settings_panel as Node).is_ancestor_of(l) and not (logo as Node).is_ancestor_of(l):
+				and not (menu.settings_panel as Node).is_ancestor_of(l) and not (menu.streak_panel as Node).is_ancestor_of(l) \
+				and not (logo as Node).is_ancestor_of(l):
 			texts.append("%s «%s»" % [l.name, l.text])
 	_check(texts.is_empty(), "меню: лишние надписи %s" % str(texts))
 	# 19.3: «ЛАБОРАТОРИЯ» — только в отладочной сборке, у игроков её нет.
@@ -6035,7 +6269,7 @@ func _skip_level_run(game: Game, lvl: int) -> void:
 			"L%d: Метрика пропуска: level_skip %s, level_exit %s" % [lvl, str(skip_goal), str(Analytics.last("level_exit"))])
 	# Сохранение и облако: список номеров, понимается обратно; пройденный в облаке — уже не пропущенный.
 	var data := GameState.get_save_data()
-	_check(int(data.get("version", 0)) == 8 and (data.get("level_skipped", []) as Array).has(lvl)
+	_check(int(data.get("version", 0)) >= 8 and (data.get("level_skipped", []) as Array).has(lvl)
 			and GameState._parse_save(data).skipped.has(lvl), "L%d: пропуск в сохранении: %s" % [lvl,
 			str(data.get("level_skipped"))])
 	_check(GameState._parse_save({"level_skipped": [3, 0, -2, "x", 7.0, null]}).skipped == {3: true, 7: true}
