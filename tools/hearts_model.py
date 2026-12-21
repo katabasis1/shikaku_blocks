@@ -5,6 +5,9 @@
 Правила:
 - Сколько сердец на попытку (max_for): «Лаборатория» и флаг hearts = 0 — без предела (0); основной путь до
   hearts_from_level — тоже без предела (обучение со страховкой); задача дня — с сердцами всегда.
+  «Вызовы с пробой» основного пути (21.2: после PROBE_AFTER_LEVEL каждый PROBE_EVERY-й, LevelPack.is_probe_challenge;
+  Python-копия правила генератора — make_levels.max_rule) — флаг hearts_challenge: -1 — как везде, 0 — без предела,
+  иначе столько сердец; уровни до hearts_from_level — всё равно без сердец, задачу дня флаг не трогает.
 - Ошибка (lose) — ход, после которого поле уже не заполнить: сгорает сердце, ошибка считается. Без предела сердца
   не горят, ошибки считаются.
 - Сердца кончились (out) — ходить нельзя. Возрождение за рекламу — если возрождений меньше revive_max (флаг).
@@ -17,7 +20,9 @@
   нет); не показалась (not_shown, timeout) — FREE, если бесплатное ещё можно, иначе NOTE_FAILED (окно остаётся).
 
 Сверка с кодом (без Godot): STARS_MAX и список функций scripts/hearts.gd — как в модели; флаги по умолчанию
-в autoload/ysdk.gd — как в PLAN 20.1 (hearts 3, hearts_from_level 4, revive_max 3, revive_free_on_fail 1);
+в autoload/ysdk.gd — как в PLAN 20.1 (hearts 3, hearts_from_level 4, revive_max 3, revive_free_on_fail 1; 21.2 —
+hearts_challenge -1); PROBE_AFTER_LEVEL и PROBE_EVERY в scripts/level_pack.gd — как в модели, правило совпадает с
+make_levels.max_rule на уровнях 1–1000, длина повтора уровней (make_levels: COUNT, LOOP_FROM) кратна PROBE_EVERY;
 перечисления Offer и After в hearts_panel.gd — как OFFERS и AFTERS; tests/selftest.gd читает эталон, знает все
 события и строки W и D. Поменяли hearts.gd или hearts_panel.gd — повторите правку здесь.
 
@@ -26,7 +31,7 @@
   python3 tools/hearts_model.py --write   — пересобрать эталон (после правки правил здесь и в hearts.gd).
 
 Строки эталона:
-  M уровень задача_дня лаборатория hearts hearts_from_level = сердец
+  M уровень задача_дня лаборатория hearts hearts_from_level hearts_challenge = сердец
   R имя сердец revive_max revive_free_on_fail события = шаг шаг … stars=N
   W можно_возродиться реклама_есть бесплатное_можно = ПРЕДЛОЖЕНИЕ        (HeartsPanel.offer_for, имя из Offer)
   D награда итог_рекламы бесплатное_можно = ДЕЙСТВИЕ                       (HeartsPanel.after_ad, имя из After)
@@ -45,10 +50,19 @@ HEARTS_GD = os.path.join(ROOT, "scripts", "hearts.gd")
 YSDK_GD = os.path.join(ROOT, "autoload", "ysdk.gd")
 SELFTEST_GD = os.path.join(ROOT, "tests", "selftest.gd")
 PANEL_GD = os.path.join(ROOT, "scenes", "ui", "hearts_panel.gd")
+LEVEL_PACK_GD = os.path.join(ROOT, "scripts", "level_pack.gd")
 
 # Флаги по умолчанию, которые обещает PLAN 20.1 (константы autoload/ysdk.gd).
 PLAN_DEFAULTS = {"DEFAULT_HEARTS": 3, "DEFAULT_HEARTS_FROM_LEVEL": 4, "DEFAULT_REVIVE_MAX": 3,
-                 "DEFAULT_REVIVE_FREE_ON_FAIL": 1}
+                 "DEFAULT_REVIVE_FREE_ON_FAIL": 1, "DEFAULT_HEARTS_CHALLENGE": -1}
+# «Вызовы с пробой» (21.2): константы LevelPack — те же.
+PROBE_AFTER_LEVEL = 100
+PROBE_EVERY = 5
+
+
+def is_probe_challenge(n):
+    """Как LevelPack.is_probe_challenge: после PROBE_AFTER_LEVEL каждый PROBE_EVERY-й уровень основного пути."""
+    return n > PROBE_AFTER_LEVEL and n % PROBE_EVERY == 0
 # Функции Hearts в scripts/hearts.gd — у модели те же (появилась новая — перенести сюда и в сценарии).
 GD_FUNCS = {"max_for", "reset", "is_limited", "lose", "is_out", "can_revive", "can_continue_free", "revive",
             "try_revive", "stars"}
@@ -70,12 +84,14 @@ class Hearts:
         self.free_used = False
 
     @staticmethod
-    def max_for(level, is_daily, is_lab, hearts, from_level):
-        if is_lab or hearts <= 0:
+    def max_for(level, is_daily, is_lab, hearts, from_level, challenge=-1):
+        if is_lab:
             return 0
         if not is_daily and level < from_level:
             return 0
-        return hearts
+        if not is_daily and challenge >= 0 and is_probe_challenge(level):
+            return challenge
+        return max(hearts, 0)
 
     def reset(self, n_max):
         self.max_hearts = max(n_max, 0)
@@ -197,9 +213,10 @@ SCENARIOS = [
     ("как_в_игре", 3, 2, 1, "LLLFALFALAF"),
 ]
 
-MAX_FOR_LEVELS = [1, 3, 4, 5, 12, 1000]
+MAX_FOR_LEVELS = [1, 3, 4, 5, 12, 100, 105, 111, 1000]
 MAX_FOR_HEARTS = [0, 1, 3, 5]
 MAX_FOR_FROM = [1, 4, 10]
+MAX_FOR_CHALLENGE = [-1, 0, 2]
 
 
 def read(path):
@@ -260,6 +277,19 @@ def check_sources(expect):
         test = selftest.split("func _test_hearts()", 1)[-1].split("\nfunc ", 1)[0]
         expect('f[0] == "W"' in test and 'f[0] == "D"' in test,
                "selftest _test_hearts не читает строки W и D (окно «Сердца закончились»)")
+    pack = read(LEVEL_PACK_GD)
+    expect(pack is not None, "нет scripts/level_pack.gd")
+    if pack is not None:
+        consts = gd_consts(pack)
+        for name, want in (("PROBE_AFTER_LEVEL", PROBE_AFTER_LEVEL), ("PROBE_EVERY", PROBE_EVERY)):
+            expect(consts.get(name) == want, "level_pack.gd: %s = %s, в модели %d" % (name, consts.get(name), want))
+        expect("static func is_probe_challenge(" in pack, "level_pack.gd: нет static func is_probe_challenge")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import make_levels  # noqa: E402 — правило генератора: где допустима «проба» (приём 5)
+    wrong = [n for n in range(1, 1001) if (make_levels.max_rule(n) >= 5) != is_probe_challenge(n)]
+    expect(not wrong, "«вызовы с пробой» не как make_levels.max_rule: уровни %s" % wrong[:10])
+    loop = make_levels.COUNT - make_levels.LOOP_FROM + 1
+    expect(loop % PROBE_EVERY == 0, "повтор уровней (%d) не кратен PROBE_EVERY — у повторов другое правило" % loop)
     panel = read(PANEL_GD)
     expect(panel is not None, "нет scenes/ui/hearts_panel.gd")
     if panel is not None:
@@ -274,7 +304,7 @@ def check_sources(expect):
 def build():
     lines = [
         "# Эталон сердец (20.1a) для selftest: python3 tools/hearts_model.py --write. Руками не править.",
-        "# M уровень задача_дня лаборатория hearts hearts_from_level = сердец",
+        "# M уровень задача_дня лаборатория hearts hearts_from_level hearts_challenge = сердец",
         "# R имя сердец revive_max revive_free_on_fail события = шаг ... stars=N; шаг — осталось.ошибок.возрождений.ОВБР",
         "# W можно_возродиться реклама_есть бесплатное_можно = ПРЕДЛОЖЕНИЕ (окно 20.1b, HeartsPanel.Offer)",
         "# D награда итог_рекламы бесплатное_можно = ДЕЙСТВИЕ (окно 20.1b, HeartsPanel.After)",
@@ -284,8 +314,9 @@ def build():
             for lab in (0, 1):
                 for hearts in MAX_FOR_HEARTS:
                     for frm in MAX_FOR_FROM:
-                        n = Hearts.max_for(lvl, bool(daily), bool(lab), hearts, frm)
-                        lines.append("M %d %d %d %d %d = %d" % (lvl, daily, lab, hearts, frm, n))
+                        for ch in MAX_FOR_CHALLENGE:
+                            n = Hearts.max_for(lvl, bool(daily), bool(lab), hearts, frm, ch)
+                            lines.append("M %d %d %d %d %d %d = %d" % (lvl, daily, lab, hearts, frm, ch, n))
     for name, n_max, rmax, free, events in SCENARIOS:
         res, _h, _hints = run(n_max, rmax, bool(free), events)
         lines.append("R %s %d %d %d %s = %s" % (name, n_max, rmax, free, events, res))
@@ -317,6 +348,17 @@ def main():
     expect(Hearts.max_for(1, True, False, 3, 4) == 3, "задача дня — с сердцами всегда")
     expect(Hearts.max_for(50, False, True, 3, 4) == 0, "«Лаборатория» — без сердец")
     expect(Hearts.max_for(50, True, False, 0, 4) == 0, "флаг hearts = 0 — без предела")
+    # «Вызовы с пробой» (21.2): флаг hearts_challenge.
+    expect(all(Hearts.max_for(n, False, False, 3, 4, -1) == 3 for n in (105, 110, 1000)),
+           "hearts_challenge = -1 — на вызовах как везде")
+    expect(Hearts.max_for(105, False, False, 3, 4, 0) == 0 and Hearts.max_for(110, False, False, 3, 4, 5) == 5,
+           "hearts_challenge — сердец на вызовах с пробой")
+    expect(Hearts.max_for(105, False, False, 0, 4, 2) == 2, "hearts = 0, hearts_challenge = 2 — на вызовах 2")
+    expect(Hearts.max_for(100, False, False, 3, 4, 0) == 3 and Hearts.max_for(111, False, False, 3, 4, 0) == 3,
+           "hearts_challenge не трогает 100-й и не-вызовы")
+    expect(Hearts.max_for(105, True, False, 3, 4, 0) == 3, "hearts_challenge не трогает задачу дня")
+    expect(Hearts.max_for(105, False, False, 3, 200, 2) == 0, "до hearts_from_level — без сердец и на вызовах")
+    expect(Hearts.max_for(105, False, True, 3, 4, 2) == 0, "«Лаборатория» — без сердец и с hearts_challenge")
     for name, n_max, rmax, free, events in SCENARIOS:
         res, h, hints = run(n_max, rmax, bool(free), events)
         st = h.stars(hints)

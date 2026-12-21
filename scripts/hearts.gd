@@ -27,12 +27,16 @@ var free_used := false
 
 ## Сколько сердец на попытку: hearts — флаг (0 — без предела), from_level — с какого уровня основного пути (раньше —
 ## обучение со страховкой); задача дня — с сердцами всегда, «Лаборатория» — без них.
-static func max_for(level: int, is_daily: bool, is_lab: bool, hearts: int, from_level: int) -> int:
-	if is_lab or hearts <= 0:
+## challenge — флаг hearts_challenge (21.2): сердец на «вызовах с пробой» основного пути (LevelPack.is_probe_challenge;
+## 0 — без предела); -1 — как везде (hearts). Задачу дня не трогает; уровни до from_level остаются без сердец.
+static func max_for(level: int, is_daily: bool, is_lab: bool, hearts: int, from_level: int, challenge: int = -1) -> int:
+	if is_lab:
 		return 0
 	if not is_daily and level < from_level:
 		return 0
-	return hearts
+	if not is_daily and challenge >= 0 and LevelPack.is_probe_challenge(level):
+		return challenge
+	return maxi(hearts, 0)
 
 
 ## Новая попытка: n_max сердец (0 — без предела), ошибок и возрождений нет.

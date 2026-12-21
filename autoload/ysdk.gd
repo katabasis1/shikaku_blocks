@@ -25,6 +25,9 @@ signal leaderboard_changed(board: String)
 ## Изменилось can_offer_review(): пришёл ответ canReview, оценку запросили, гость ушёл во вход или вернулся из него —
 ## окно настроек показывает или прячет «Оценить игру».
 signal review_availability_changed
+## Флаги Remote Config больше не изменятся в этом запуске (21.2): getFlags ответил или упал, SDK нет — flags_from.
+## game_ready (Метрика) ждёт его, чтобы унести значения флагов — группу эксперимента.
+signal flags_settled
 
 ## Техническое имя лидерборда в консоли разработчика Яндекс Игр.
 const LEADERBOARD_NAME := "score"
@@ -43,6 +46,9 @@ const DEFAULT_HEARTS := 3
 const DEFAULT_HEARTS_FROM_LEVEL := 4
 const DEFAULT_REVIVE_MAX := 3
 const DEFAULT_REVIVE_FREE_ON_FAIL := 1
+## Сердец на «вызовах с пробой» основного пути (21.2, LevelPack.is_probe_challenge: после 100-го каждый 5-й): -1 — как
+## везде (флаг hearts), 0 — без предела, 1…FLAG_HEARTS_MAX. Рычаг, если отчёт heart_lost покажет, что на них уходят.
+const DEFAULT_HEARTS_CHALLENGE := -1
 ## «Пропустить уровень» за рекламу (21.3, PLAN 21.3): кнопка в окне «Сердца закончились» (1 / 0) — с какого раза, как
 ## сердца на этом уровне кончились (в этой сессии, за все попытки; 2 — не в первый раз). Только новый уровень
 ## основного пути (GameState.level), не задача дня и не «Лаборатория»; уровень без звёзд и очков открывает следующий.
@@ -236,8 +242,8 @@ const GLUE_JS := """
 		try { defaults = JSON.parse(defaultsJson) || {}; } catch (e) {}
 		try {
 			B.ysdk.getFlags({ defaultFlags: defaults }).then(function (flags) { push("flags", flags || {}); })
-			.catch(function () { push("flags", {}); });
-		} catch (e) { push("flags", {}); }
+			.catch(function (err) { push("flags_failed", String(err)); });
+		} catch (e) { push("flags_failed", String(e)); }
 	};
 	B.checkReview = function () {
 		try {
@@ -296,6 +302,7 @@ var _play_since_ms: int = -1
 var _free_hints: int = DEFAULT_FREE_HINTS_PER_LEVEL
 var _hearts: int = DEFAULT_HEARTS
 var _hearts_from_level: int = DEFAULT_HEARTS_FROM_LEVEL
+var _hearts_challenge: int = DEFAULT_HEARTS_CHALLENGE
 var _revive_max: int = DEFAULT_REVIVE_MAX
 var _revive_free_on_fail: bool = DEFAULT_REVIVE_FREE_ON_FAIL != 0
 var _skip_level: bool = DEFAULT_SKIP_LEVEL != 0
@@ -303,6 +310,10 @@ var _skip_after_outs: int = DEFAULT_SKIP_AFTER_OUTS
 var _streak_freeze: bool = DEFAULT_STREAK_FREEZE != 0
 var _streak_freeze_min: int = DEFAULT_STREAK_FREEZE_MIN
 var flags_ready: bool = false
+## Откуда флаги этого запуска (21.2, уходит в game_ready): "" — ещё ждём (SDK грузится, getFlags не ответил); "sdk" —
+## ответ getFlags (консоль и эксперимент поверх значений по умолчанию); "error" — getFlags упал, "local" — SDK нет
+## (вне Яндекс Игр, сбой init): действуют значения по умолчанию.
+var flags_from: String = ""
 ## Запрос оценки (requestReview) в этой сессии ушёл: Яндекс даёт один. Гостю (ответ NO_AUTH) окна не было — запрос
 ## не потрачен, флаг снимается.
 var _review_requested_this_session: bool = false
@@ -341,6 +352,7 @@ func _ready() -> void:
 	GameState.daily_completed.connect(_on_daily_completed)
 	if not OS.has_feature("web") or not Engine.has_singleton(&"JavaScriptBridge"):
 		set_process(false)
+		_settle_flags("local")
 		return
 	var js = Engine.get_singleton(&"JavaScriptBridge")
 	js.eval(GLUE_JS, true)
@@ -348,6 +360,7 @@ func _ready() -> void:
 	if _bridge == null:
 		push_warning("YSDK: не удалось подключить JS-обёртку")
 		set_process(false)
+		_settle_flags("local")
 		return
 	sdk_pending = true
 	_bridge.init()
@@ -533,6 +546,7 @@ func _handle_event(event_name: String, data: Variant) -> void:
 		"init_failed":
 			sdk_pending = false
 			push_warning("YSDK: SDK недоступен (%s), игра работает без Яндекса" % str(data))
+			_settle_flags("local")
 			init_failed.emit()
 			review_availability_changed.emit()  # заглушка «Оценить игру» (отладочная сборка) ждала конца загрузки
 		"cloud":
@@ -559,6 +573,11 @@ func _handle_event(event_name: String, data: Variant) -> void:
 				auth_changed.emit(is_authorized)
 		"flags":
 			_apply_flags(data)
+			_settle_flags("sdk")
+		"flags_failed":
+			push_warning("YSDK: флаги не загрузились (%s), действуют значения по умолчанию" % str(data))
+			_apply_flags({})
+			_settle_flags("error")
 		"auth":
 			_apply_auth(data)
 		"lb":
@@ -778,6 +797,11 @@ func hearts_from_level() -> int:
 	return _hearts_from_level
 
 
+## Сердец на «вызовах с пробой» (флаг hearts_challenge, 21.2): -1 — как везде (hearts), 0 — без предела.
+func hearts_challenge() -> int:
+	return _hearts_challenge
+
+
 ## Возрождений за попытку уровня (флаг revive_max): 0 — сердца кончились, остаётся только «Заново».
 func revive_max() -> int:
 	return _revive_max
@@ -868,6 +892,7 @@ static func flag_defaults() -> Dictionary:
 		"free_hints_per_level": str(DEFAULT_FREE_HINTS_PER_LEVEL),
 		"hearts": str(DEFAULT_HEARTS),
 		"hearts_from_level": str(DEFAULT_HEARTS_FROM_LEVEL),
+		"hearts_challenge": str(DEFAULT_HEARTS_CHALLENGE),
 		"revive_max": str(DEFAULT_REVIVE_MAX),
 		"revive_free_on_fail": str(DEFAULT_REVIVE_FREE_ON_FAIL),
 		"skip_level": str(DEFAULT_SKIP_LEVEL),
@@ -902,6 +927,7 @@ func _apply_flags(data: Variant) -> void:
 	_hearts = flag_int(flags, "hearts", DEFAULT_HEARTS, 0, FLAG_HEARTS_MAX)
 	_hearts_from_level = flag_int(flags, "hearts_from_level", DEFAULT_HEARTS_FROM_LEVEL,
 			FLAG_FROM_LEVEL_MIN, FLAG_FROM_LEVEL_MAX)
+	_hearts_challenge = flag_int(flags, "hearts_challenge", DEFAULT_HEARTS_CHALLENGE, -1, FLAG_HEARTS_MAX)
 	_revive_max = flag_int(flags, "revive_max", DEFAULT_REVIVE_MAX, 0, FLAG_REVIVE_MAX)
 	_revive_free_on_fail = flag_int(flags, "revive_free_on_fail", DEFAULT_REVIVE_FREE_ON_FAIL, 0, 1) != 0
 	_skip_level = flag_int(flags, "skip_level", DEFAULT_SKIP_LEVEL, 0, 1) != 0
@@ -909,3 +935,32 @@ func _apply_flags(data: Variant) -> void:
 	_streak_freeze = flag_int(flags, "streak_freeze", DEFAULT_STREAK_FREEZE, 0, 1) != 0
 	_streak_freeze_min = flag_int(flags, "streak_freeze_min", DEFAULT_STREAK_FREEZE_MIN, 1, FLAG_STREAK_FREEZE_MIN_MAX)
 	flags_ready = true
+
+
+## Флаги этого запуска известны (21.2): from — откуда ("sdk", "error", "local", см. flags_from). Первый раз — сигнал
+## flags_settled; повтор (selftest, второй ответ) только обновляет flags_from.
+func _settle_flags(from: String) -> void:
+	var first := flags_from.is_empty()
+	flags_from = from
+	if first:
+		flags_settled.emit()
+
+
+## Флаги, которыми живёт игра сейчас (21.2), — строками, ключи как у flag_defaults: значения после пределов и
+## проверок, а не сырой ответ консоли. Уходят в game_ready: по ним Метрика делит отчёты на группы эксперимента.
+func flag_values() -> Dictionary:
+	return {
+		"interstitial_from_level": str(interstitial_from_level),
+		"interstitial_interval_ms": str(interstitial_interval_ms),
+		"interstitial_first_after_ms": str(interstitial_first_after_ms),
+		"free_hints_per_level": str(_free_hints),
+		"hearts": str(_hearts),
+		"hearts_from_level": str(_hearts_from_level),
+		"hearts_challenge": str(_hearts_challenge),
+		"revive_max": str(_revive_max),
+		"revive_free_on_fail": str(int(_revive_free_on_fail)),
+		"skip_level": str(int(_skip_level)),
+		"skip_after_outs": str(_skip_after_outs),
+		"streak_freeze": str(int(_streak_freeze)),
+		"streak_freeze_min": str(_streak_freeze_min),
+	}

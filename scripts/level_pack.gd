@@ -19,6 +19,11 @@ extends RefCounted
 ## 19.5e: так же записаны уровни глав 4–10 с механикой (tools/chapter_levels.py); повтор отражает и механику.
 
 const DATA := preload("res://scripts/level_pack_data.gd")
+## «Вызов с пробой» (21.2): уровень основного пути, решению которого может понадобиться «проба» (tools/level_design.py,
+## приём 5 — вариант за несколько шагов правил ведёт к противоречию). Это «вызовы» волны сложности после
+## PROBE_AFTER_LEVEL — каждый PROBE_EVERY-й. Python-копия — make_levels.max_rule (сверяет tools/hearts_model.py).
+const PROBE_AFTER_LEVEL := 100
+const PROBE_EVERY := 5
 
 
 static func count() -> int:
@@ -41,6 +46,13 @@ static func get_level(n: int) -> Dictionary:
 	@warning_ignore("integer_division")
 	var variant := 1 + (k / span) % 3
 	return _mirror(base, n, variant)
+
+
+## Уровень n основного пути — «вызов с пробой» (21.2): после PROBE_AFTER_LEVEL каждый PROBE_EVERY-й. Повтор после
+## последнего уровня (get_level) берёт уровень с тем же остатком от деления на PROBE_EVERY (длина повтора кратна ему,
+## сверяет tools/hearts_model.py) — правило то же. Сердца на них — флаг hearts_challenge (Hearts.max_for).
+static func is_probe_challenge(n: int) -> bool:
+	return n > PROBE_AFTER_LEVEL and n % PROBE_EVERY == 0
 
 
 ## Механика уровня (словарь decode/get_level): "holes", "pinned", "tints", "unknown" или "" — классика.

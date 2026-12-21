@@ -30,10 +30,18 @@ extends Node
 ## {вид: "файл:строка текст"}}}, в отчёте «error → 1.0.0 → script → где и что»; одинаковые — один раз, всего не
 ## больше ERROR_LIMIT за запуск. Ошибки JS страницы шлёт оболочка web/shell.html той же целью (вид js) и с тем же
 ## лимитом — общим для игры и страницы (ShikakuMetrika.goal пропускает лишние error).
+##
+## Флаги и эксперименты (21.2): game_ready уносит флаги Remote Config, которыми живёт этот запуск (YSDK.flag_values),
+## и откуда они (YSDK.flags_from): {"game_ready": {"boot", "version", "flags": {"from": "sdk", "hearts": "0", …}}}.
+## Параметры визита — на весь визит, поэтому любой отчёт делится на группы эксперимента сегментом «game_ready →
+## flags → hearts → 0». Флаги приходят после init SDK, а меню бывает на экране раньше — game_ready ждёт их
+## (сигнал YSDK.flags_settled), но не дольше READY_FLAGS_WAIT_SEC: потом уходит с from = "wait" (группа неизвестна).
 
 ## Границы интервалов секунд (span): "0-3", "3-5", …, "120-300", "300+". Те же — в web/shell.html (SPAN_EDGES),
 ## сверяет tools/check_shell.py.
 const SPAN_EDGES: Array[int] = [3, 5, 10, 20, 30, 60, 120, 300]
+## game_ready ждёт флаги Remote Config не дольше стольких секунд (21.2), потом уходит с flags.from = "wait".
+const READY_FLAGS_WAIT_SEC := 5.0
 ## Сколько последних целей помнит журнал.
 const JOURNAL_SIZE := 200
 ## Ключ ежедневной задачи вместо номера уровня.
@@ -69,6 +77,10 @@ var errors_sent: int = 0
 
 var _js = null  # JavaScriptObject window.ShikakuMetrika (только в вебе); без типа — как YSDK._bridge
 var _ready_sent: bool = false
+## game_ready ждёт флаги (21.2): boot посчитан в момент загрузки, цель уйдёт, когда флаги известны или по таймеру.
+var _ready_waiting: bool = false
+var _ready_boot: String = ""
+var _ready_timer: SceneTreeTimer = null  # таймер ожидания флагов; цель ушла раньше — отключаем, чтобы не сработал зря
 var _run_start_ms: int = 0
 var _first_move: bool = false
 var _dead_ends: int = 0
@@ -150,12 +162,42 @@ static func version() -> String:
 
 ## Игра загрузилась (меню на экране или, в первый запуск нового игрока, уровень — 20.6; YSDK.loading_ready): цель
 ## game_ready один раз за запуск, boot — сколько секунд от старта движка (от открытия страницы — load_done из
-## оболочки), version — номер версии (21.9: в Метрике видно, сколько игроков уже на новой).
+## оболочки), version — номер версии (21.9: в Метрике видно, сколько игроков уже на новой), flags — флаги запуска
+## (21.2, ready_params). Флагов ещё нет (SDK грузится) — цель ждёт их не дольше READY_FLAGS_WAIT_SEC; boot — всё равно
+## на момент загрузки.
 func game_ready() -> void:
+	if _ready_sent or _ready_waiting:
+		return
+	_ready_boot = span(Time.get_ticks_msec() / 1000.0)
+	if not YSDK.flags_from.is_empty():
+		_send_game_ready()
+		return
+	_ready_waiting = true
+	YSDK.flags_settled.connect(_send_game_ready, CONNECT_ONE_SHOT)
+	_ready_timer = get_tree().create_timer(READY_FLAGS_WAIT_SEC, true, false, true)
+	_ready_timer.timeout.connect(_send_game_ready, CONNECT_ONE_SHOT)
+
+
+## game_ready уходит (флаги известны или ждать хватит); второй раз — ничего.
+func _send_game_ready() -> void:
 	if _ready_sent:
 		return
 	_ready_sent = true
-	goal("game_ready", {"game_ready": {"boot": span(Time.get_ticks_msec() / 1000.0), "version": version()}})
+	_ready_waiting = false
+	if YSDK.flags_settled.is_connected(_send_game_ready):
+		YSDK.flags_settled.disconnect(_send_game_ready)
+	if _ready_timer != null and _ready_timer.timeout.is_connected(_send_game_ready):
+		_ready_timer.timeout.disconnect(_send_game_ready)
+	_ready_timer = null
+	goal("game_ready", {"game_ready": ready_params(_ready_boot, version(), YSDK.flags_from, YSDK.flag_values())})
+
+
+## Параметры game_ready (21.2): boot, version и flags — значения флагов (строками, ключи — как YSDK.flag_defaults)
+## и откуда они: from — YSDK.flags_from ("sdk", "error", "local"), пусто — "wait" (не дождались).
+static func ready_params(boot: String, ver: String, from: String, values: Dictionary) -> Dictionary:
+	var flags := values.duplicate()
+	flags["from"] = from if not from.is_empty() else "wait"
+	return {"boot": boot, "version": ver, "flags": flags}
 
 
 # --- Ошибки (21.9) --------------------------------------------------------------

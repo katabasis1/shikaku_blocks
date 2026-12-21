@@ -1399,11 +1399,12 @@ func _test_yandex_features() -> void:
 			"interstitial_interval_ms": str(YSDK.DEFAULT_INTERSTITIAL_INTERVAL_MS),
 			"interstitial_first_after_ms": "240000",
 			"free_hints_per_level": str(YSDK.DEFAULT_FREE_HINTS_PER_LEVEL),
-			"hearts": "3", "hearts_from_level": "4", "revive_max": "3", "revive_free_on_fail": "1",
-			"skip_level": "1", "skip_after_outs": "2", "streak_freeze": "1", "streak_freeze_min": "2"},
+			"hearts": "3", "hearts_from_level": "4", "hearts_challenge": "-1", "revive_max": "3",
+			"revive_free_on_fail": "1", "skip_level": "1", "skip_after_outs": "2", "streak_freeze": "1",
+			"streak_freeze_min": "2"},
 			"флаги по умолчанию: %s" % str(defaults))
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK._free_hints,
-			YSDK.flags_ready]
+			YSDK.flags_ready, YSDK.flags_from]
 	# tutorial_variant — флаг, убранный в 16.2c: если он остался в консоли, игра его не читает и не падает.
 	YSDK._handle_event("flags", {"interstitial_from_level": "6", "interstitial_interval_ms": "120000",
 			"free_hints_per_level": "2", "tutorial_variant": " short "})
@@ -1441,6 +1442,50 @@ func _test_yandex_features() -> void:
 	_check(YSDK.hearts() == YSDK.DEFAULT_HEARTS and YSDK.hearts_from_level() == YSDK.DEFAULT_HEARTS_FROM_LEVEL
 			and YSDK.revive_max() == YSDK.DEFAULT_REVIVE_MAX and YSDK.revive_free_on_fail(),
 			"флаги сердец без ответа — не по умолчанию")
+	# Сердца на «вызовах с пробой» (21.2): -1 — как везде, 0 — без предела, вне пределов — край, мусор — по умолчанию.
+	_check(YSDK.hearts_challenge() == YSDK.DEFAULT_HEARTS_CHALLENGE and YSDK.DEFAULT_HEARTS_CHALLENGE == -1,
+			"флаг hearts_challenge по умолчанию: %d (ждали -1 — как везде)" % YSDK.hearts_challenge())
+	for c: Array in [["0", 0], ["2", 2], [" 5 ", 5], ["9", YSDK.FLAG_HEARTS_MAX], ["-1", -1], ["-7", -1],
+			["abc", -1], ["", -1], ["1.5", -1]]:
+		YSDK._handle_event("flags", {"hearts_challenge": c[0]})
+		_check(YSDK.hearts_challenge() == c[1], "флаг hearts_challenge «%s» = %d, ждали %d" % [c[0],
+				YSDK.hearts_challenge(), c[1]])
+	# В правиле: вызов с пробой (105-й) — по флагу; 100-й, 104-й, задача дня, уровни до hearts_from_level — нет.
+	YSDK._handle_event("flags", {"hearts_challenge": "0"})
+	var hc := [LevelPack.is_probe_challenge(105), LevelPack.is_probe_challenge(100), LevelPack.is_probe_challenge(104),
+			Hearts.max_for(105, false, false, YSDK.hearts(), YSDK.hearts_from_level(), YSDK.hearts_challenge()),
+			Hearts.max_for(104, false, false, YSDK.hearts(), YSDK.hearts_from_level(), YSDK.hearts_challenge()),
+			Hearts.max_for(105, true, false, YSDK.hearts(), YSDK.hearts_from_level(), YSDK.hearts_challenge())]
+	_check(hc == [true, false, false, 0, YSDK.DEFAULT_HEARTS, YSDK.DEFAULT_HEARTS],
+			"hearts_challenge = 0: вызов 105 / 100 / 104, сердец на 105, 104, задаче дня — %s" % str(hc))
+	# Флаги запуска для game_ready (21.2): ключи — как у flag_defaults, значения — после пределов и проверок (а не
+	# сырой ответ консоли), чужих флагов нет; без ответа — значения по умолчанию; откуда — flags_from.
+	YSDK._handle_event("flags", null)
+	_check(YSDK.flag_values() == defaults and YSDK.flags_from == "sdk",
+			"флаги запуска без ответа: %s, откуда «%s»" % [str(YSDK.flag_values()), YSDK.flags_from])
+	YSDK._handle_event("flags", {"hearts": "0", "revive_max": "99", "skip_level": "0", "hearts_challenge": "abc",
+			"tutorial_variant": "short"})
+	var fv := YSDK.flag_values()
+	var fv_keys := fv.keys()
+	var def_keys := defaults.keys()
+	fv_keys.sort()
+	def_keys.sort()
+	_check(fv_keys == def_keys and fv["hearts"] == "0" and fv["revive_max"] == str(YSDK.FLAG_REVIVE_MAX)
+			and fv["skip_level"] == "0" and fv["hearts_challenge"] == "-1" and fv["interstitial_from_level"]
+			== defaults["interstitial_from_level"], "флаги запуска из консоли: %s" % str(fv))
+	YSDK._handle_event("flags_failed", "selftest 21.2: getFlags упал")
+	_check(YSDK.flags_from == "error" and YSDK.flag_values() == defaults,
+			"getFlags упал: откуда «%s», флаги %s" % [YSDK.flags_from, str(YSDK.flag_values())])
+	# flags_settled — один раз: первый ответ (флагов ещё не было); повторный только обновляет flags_from.
+	var settled := [0]
+	var on_settled: Callable = func() -> void: settled[0] += 1
+	YSDK.flags_settled.connect(on_settled)
+	YSDK.flags_from = ""
+	YSDK._handle_event("flags", {})
+	YSDK._handle_event("flags_failed", "selftest 21.2: второй ответ")
+	YSDK.flags_settled.disconnect(on_settled)
+	_check(settled[0] == 1 and YSDK.flags_from == "error", "flags_settled: %d раз (ждали 1), откуда «%s»" % [settled[0],
+			YSDK.flags_from])
 	# Пропуск уровня (21.3): skip_level — только 0 / 1, skip_after_outs — 1…FLAG_SKIP_AFTER_OUTS_MAX, мусор — по умолчанию.
 	_check(YSDK.skip_level() and YSDK.skip_after_outs() == 2, "флаги пропуска по умолчанию: %s / %d"
 			% [YSDK.skip_level(), YSDK.skip_after_outs()])
@@ -1471,6 +1516,7 @@ func _test_yandex_features() -> void:
 	YSDK.interstitial_interval_ms = saved_flags[1]
 	YSDK._free_hints = saved_flags[2]
 	YSDK.flags_ready = saved_flags[3]
+	YSDK.flags_from = saved_flags[4]
 
 	# Отзыв: победа на уровнях 11–15 (12.10b; было 5–7), одна просьба за сессию; запоминается, только когда окно показано
 	# или отказ навсегда.
@@ -1641,7 +1687,8 @@ func _test_yandex_features() -> void:
 	Analytics.journal.clear()
 	print("  флаги: строки, мусор и пределы, по умолчанию — одни для JS и игры; отзыв: только 11–15, одна просьба за "
 			+ "сессию, гость и сбой не запоминаются, показ и «уже оценил» — да; «Оценить игру»: вошедшему по canReview, "
-			+ "гостю — вход, затем оценка; старый флаг tutorial_variant не мешает")
+			+ "гостю — вход, затем оценка; старый флаг tutorial_variant не мешает; hearts_challenge, флаги запуска "
+			+ "(flag_values, flags_from, flags_settled — 21.2)")
 
 
 ## Межстраничная реклама по времени (20.5, PLAN 20.5): флаг interstitial_first_after_ms (по умолчанию 4 минуты, 0 —
@@ -1653,7 +1700,7 @@ func _test_yandex_features() -> void:
 func _test_interstitial_timing() -> void:
 	_section("Межстраничная реклама по времени (20.5)")
 	var saved_flags := [YSDK.interstitial_from_level, YSDK.interstitial_interval_ms, YSDK.interstitial_first_after_ms,
-			YSDK._free_hints, YSDK.flags_ready]
+			YSDK._free_hints, YSDK.flags_ready, YSDK.flags_from]
 	var saved_clock := [YSDK._play_ms, YSDK._play_since_ms, YSDK._gameplay_wanted, YSDK._gameplay_active,
 			YSDK._suspend.duplicate(), YSDK._last_interstitial_ms, YSDK._last_rewarded_ms]
 	var saved_bridge: Variant = YSDK._bridge
@@ -1790,6 +1837,7 @@ func _test_interstitial_timing() -> void:
 	YSDK.interstitial_first_after_ms = saved_flags[2]
 	YSDK._free_hints = saved_flags[3]
 	YSDK.flags_ready = saved_flags[4]
+	YSDK.flags_from = saved_flags[5]
 	Analytics.journal.clear()
 	print("  флаг interstitial_first_after_ms (4 минуты; 0, мусор, пределы); часы игры идут только на уровне, стоят "
 			+ "в паузе вкладки и рекламы; причины: уровень → время игры → интервал → реклама за награду; открывшаяся "
@@ -3664,6 +3712,7 @@ func _test_game() -> void:
 	print("  пройдено подсказками уровней: %d, проверок тупика: %d" % [levels.size(), dead_end_tested])
 	await _test_hearts_out(game, levels)
 	await _test_skip_level(game, levels)
+	await _test_hearts_challenge(game)
 
 	# Переигровка: общий счёт растёт только на прирост к рекорду уровня.
 	var lvl_r := levels[0]
@@ -6174,6 +6223,25 @@ func _test_hearts_out(game: Game, levels: Array[int]) -> void:
 	_check(false, "сердца: среди уровней %s нет уровня с сердцами и тупиковым ходом" % str(levels))
 
 
+## Сердца на «вызовах с пробой» (21.2, PLAN 21.2) на живой игре: флаг hearts_challenge = 0 — на 105-м (вызов после
+## 100-го, LevelPack.is_probe_challenge) сердец нет; 2 — два (и на 110-м); на 100-м и 104-м — как везде (hearts);
+## -1 — как везде и на вызове. Флаги — как были.
+func _test_hearts_challenge(game: Game) -> void:
+	var saved := [YSDK._hearts, YSDK._hearts_from_level, YSDK._hearts_challenge]
+	YSDK._hearts = 3
+	YSDK._hearts_from_level = 4
+	for c: Array in [[0, 105, 0], [0, 104, 3], [0, 100, 3], [2, 105, 2], [2, 110, 2], [-1, 105, 3]]:
+		YSDK._hearts_challenge = c[0]
+		game.start_level(c[1])
+		await _frames(1)
+		_check(game.hearts.max_hearts == c[2] and game.hearts.is_limited() == (c[2] > 0),
+				"hearts_challenge %d, уровень %d: сердец %d, ждали %d" % [c[0], c[1], game.hearts.max_hearts, c[2]])
+	YSDK._hearts = saved[0]
+	YSDK._hearts_from_level = saved[1]
+	YSDK._hearts_challenge = saved[2]
+	print("  «вызовы с пробой» (21.2): hearts_challenge 0 / 2 / -1 на 105-м и 110-м, 100-й и 104-й — как везде")
+
+
 ## «Пропустить уровень» за рекламу (21.3, PLAN 21.3) на живой игре — первый уровень из levels с сердцами и тупиковым
 ## ходом, он же новый (GameState.level), флаги skip_level = 1, skip_after_outs = 2, revive_max = 0. Сердца кончились
 ## впервые — кнопки пропуска нет; «Заново», кончились снова — есть, со значком рекламы. Закрыл рекламу раньше награды —
@@ -6742,6 +6810,7 @@ func _test_analytics() -> void:
 			"журнал целей: %d записей (ждали %d, старые — в начале)" % [Analytics.journal.size(), Analytics.JOURNAL_SIZE])
 	Analytics.journal.clear()
 	await _test_errors()
+	await _test_ready_flags()
 
 	# Навык обучения: цель один раз на навык, вне уровня — "menu" (попытку, если её оставил прошлый раздел, закрываем).
 	Analytics.run_end(&"exit", -1, -1)
@@ -6949,6 +7018,86 @@ func _test_analytics() -> void:
 	Analytics.journal.clear()
 	print("  интервалы, журнал; уровень: начало, первый ход, тупик раз, heart_lost, подсказки, «Заново», победа, "
 			+ "переигровка, выход (сердца в итогах); задача дня; «Лаборатория» не считается; навык; реклама и отзыв")
+
+
+## game_ready и флаги Remote Config (21.2, PLAN 21.2): параметры — boot, version и flags (значения флагов строками и
+## from — откуда они). Флаги известны (вне веба — "local" с запуска) — цель сразу; ещё нет (SDK грузится) — ждёт
+## YSDK.flags_settled и уходит с флагами из консоли (группа эксперимента), но не дольше READY_FLAGS_WAIT_SEC: таймер
+## отправляет с from = "wait". Один раз за запуск: повтор, второй ответ флагов и опоздавший таймер второй цели не дают.
+## Состояние Analytics и флагов — как было.
+func _test_ready_flags() -> void:
+	_section("Аналитика: game_ready и флаги (21.2)")
+	var saved := [Analytics._ready_sent, Analytics._ready_waiting, Analytics._ready_boot, YSDK.flags_from,
+			YSDK.flags_ready]
+	var vals := {"hearts": "0"}
+	_check(Analytics.ready_params("0-3", "1.0.0", "", vals) == {"boot": "0-3", "version": "1.0.0",
+			"flags": {"hearts": "0", "from": "wait"}} and Analytics.ready_params("3-5", "1.0.0", "sdk", vals)["flags"]
+			== {"hearts": "0", "from": "sdk"} and vals == {"hearts": "0"},
+			"ready_params: %s (словарь флагов %s)" % [str(Analytics.ready_params("0-3", "1.0.0", "", vals)), str(vals)])
+	# Флаги известны — цель сразу, с флагами запуска; второй раз за запуск — нет.
+	Analytics.journal.clear()
+	Analytics._ready_sent = false
+	Analytics._ready_waiting = false
+	Analytics.game_ready()
+	Analytics.game_ready()
+	var r: Dictionary = _goal_params("game_ready").get("game_ready", {})
+	var want := YSDK.flag_values()
+	want["from"] = YSDK.flags_from
+	_check(Analytics.count("game_ready") == 1 and r.size() == 3 and _is_span(r.get("boot"))
+			and r.get("version") == Analytics.version() and r.get("flags") == want and not YSDK.flags_from.is_empty(),
+			"game_ready с известными флагами: целей %d, %s" % [Analytics.count("game_ready"), str(r)])
+	# Флагов ещё нет: цель ждёт; ответ getFlags — уходит с ним (hearts = 0 — группа «без предела»).
+	Analytics.journal.clear()
+	Analytics._ready_sent = false
+	YSDK.flags_from = ""
+	Analytics.game_ready()
+	Analytics.game_ready()  # повтор, пока ждём, — без второй подписки
+	var timer: SceneTreeTimer = Analytics._ready_timer
+	_check(Analytics.count("game_ready") == 0 and Analytics._ready_waiting and timer != null
+			and YSDK.flags_settled.is_connected(Analytics._send_game_ready),
+			"game_ready без флагов не ждёт их: целей %d, ждёт %s" % [Analytics.count("game_ready"),
+			Analytics._ready_waiting])
+	YSDK._handle_event("flags", {"hearts": "0"})
+	r = _goal_params("game_ready").get("game_ready", {})
+	var flags: Dictionary = r.get("flags", {})
+	_check(Analytics.count("game_ready") == 1 and flags.get("hearts") == "0" and flags.get("from") == "sdk"
+			and _is_span(r.get("boot")) and not Analytics._ready_waiting and Analytics._ready_timer == null
+			and not YSDK.flags_settled.is_connected(Analytics._send_game_ready)
+			and (timer == null or not timer.timeout.is_connected(Analytics._send_game_ready)),
+			"game_ready после ответа флагов: целей %d, %s" % [Analytics.count("game_ready"), str(r)])
+	YSDK._handle_event("flags", null)
+	if timer != null:
+		timer.timeout.emit()  # опоздавший таймер (уже отключён)
+	_check(Analytics.count("game_ready") == 1, "второй ответ флагов или таймер — ещё game_ready: %d"
+			% Analytics.count("game_ready"))
+	# Флаги не пришли за READY_FLAGS_WAIT_SEC: таймер — цель с from = "wait" и значениями по умолчанию; флаги после —
+	# второй цели нет.
+	Analytics.journal.clear()
+	Analytics._ready_sent = false
+	YSDK.flags_from = ""
+	Analytics.game_ready()
+	timer = Analytics._ready_timer
+	if _check(timer != null and timer.timeout.is_connected(Analytics._send_game_ready),
+			"game_ready без флагов: нет таймера ожидания (READY_FLAGS_WAIT_SEC)"):
+		timer.timeout.emit()
+	r = _goal_params("game_ready").get("game_ready", {})
+	var want_wait := YSDK.flag_defaults()
+	want_wait["from"] = "wait"
+	_check(Analytics.count("game_ready") == 1 and r.get("flags") == want_wait and not Analytics._ready_waiting
+			and not YSDK.flags_settled.is_connected(Analytics._send_game_ready),
+			"game_ready по таймеру: целей %d, %s" % [Analytics.count("game_ready"), str(r)])
+	YSDK._handle_event("flags", {"hearts": "0"})
+	_check(Analytics.count("game_ready") == 1 and YSDK.flags_from == "sdk",
+			"флаги после таймера — ещё game_ready: %d" % Analytics.count("game_ready"))
+	YSDK._handle_event("flags", null)
+	Analytics._ready_sent = saved[0]
+	Analytics._ready_waiting = saved[1]
+	Analytics._ready_boot = saved[2]
+	YSDK.flags_from = saved[3]
+	YSDK.flags_ready = saved[4]
+	Analytics.journal.clear()
+	print("  game_ready: boot, version, flags (значения и from); флаги известны — сразу, нет — ждёт ответа getFlags "
+			+ "или READY_FLAGS_WAIT_SEC (from wait); один раз за запуск")
 
 
 ## v — интервал секунд Analytics.span ("0-3", …, "300+").
@@ -9160,7 +9309,7 @@ func _hearts_bar_run(rm: bool) -> void:
 
 
 ## Сердца (20.1a): правила Hearts — все случаи и сценарии tools/hearts_model.py (эталон tests/hearts_expected.txt):
-## сколько сердец на попытку (max_for), ошибки, подсказки, возрождение за рекламу и бесплатное (try_revive), звёзды;
+## сколько сердец на попытку (max_for; 21.2 — и флаг hearts_challenge на «вызовах с пробой»), ошибки, подсказки, возрождение за рекламу и бесплатное (try_revive), звёзды;
 ## окно «Сердца закончились» (20.1b): что предложить (HeartsPanel.offer_for) и что делать после рекламы (after_ad).
 func _test_hearts() -> void:
 	_section("Сердца: правила (tools/hearts_model.py)")
@@ -9175,11 +9324,14 @@ func _test_hearts() -> void:
 		if line.is_empty() or line.begins_with("#"):
 			continue
 		var f := line.split(" ", false)
-		if f[0] == "M" and f.size() == 8:
+		if f[0] == "M" and f.size() == 9:
 			n_max += 1
-			var got := Hearts.max_for(f[1].to_int(), f[2] == "1", f[3] == "1", f[4].to_int(), f[5].to_int())
-			_check(got == f[7].to_int(), "Hearts.max_for(уровень %s, задача дня %s, лаборатория %s, hearts %s, с уровня %s)"
-					% [f[1], f[2], f[3], f[4], f[5]] + " = %d, модель: %s" % [got, f[7]])
+			var got := Hearts.max_for(f[1].to_int(), f[2] == "1", f[3] == "1", f[4].to_int(), f[5].to_int(),
+					f[6].to_int())
+			_check(got == f[8].to_int(), ("Hearts.max_for(уровень %s, задача дня %s, лаборатория %s, hearts %s, с уровня %s,"
+					+ " на вызовах %s)") % [f[1], f[2], f[3], f[4], f[5], f[6]] + " = %d, модель: %s" % [got, f[8]])
+		elif f[0] == "M":
+			_check(false, "строка M эталона сердец не из 9 полей (старый эталон?): %s" % line)
 		elif f[0] == "R" and f.size() >= 8:
 			n_run += 1
 			var want := line.get_slice(" = ", 1)

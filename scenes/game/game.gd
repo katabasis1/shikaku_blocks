@@ -242,8 +242,10 @@ func _begin_level(n: int, is_daily: bool, data: Dictionary, mechanic: String, in
 	line_streak = 0
 	_reset_note_streak()
 	level_score = 0
-	# Сердца (20.1a): обычный уровень — с флага hearts_from_level, задача дня — всегда, «Лаборатория» — без предела.
-	hearts.reset(Hearts.max_for(n, is_daily, not mechanic.is_empty(), YSDK.hearts(), YSDK.hearts_from_level()))
+	# Сердца (20.1a): обычный уровень — с флага hearts_from_level, задача дня — всегда, «Лаборатория» — без предела;
+	# «вызовы с пробой» основного пути — флаг hearts_challenge (21.2, по умолчанию как везде).
+	hearts.reset(Hearts.max_for(n, is_daily, not mechanic.is_empty(), YSDK.hearts(), YSDK.hearts_from_level(),
+			YSDK.hearts_challenge()))
 	toast.dismiss()
 	chapter_card.clear()
 	win_panel.hide()
