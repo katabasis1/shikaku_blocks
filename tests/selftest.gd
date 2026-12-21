@@ -948,7 +948,7 @@ func _test_daily() -> void:
 ## замороженного). Меню (живое, ребёнком теста; FakeBridge вместо Яндекса): вторая строка «ЗАДАЧИ ДНЯ» —
 ## «СЕРИЯ N · СПАСТИ», нажатие открывает окно «Серия под угрозой» (цель streak_freeze offer); «Спасти серию» —
 ## реклама за награду; закрыл раньше — пояснение NOTE_CLOSED, не показалась — HeartsPanel.NOTE_FAILED (рекламы больше
-## нет — NOTE_NO_AD, «Спасти» уходит), серия не спасена;
+## нет — NOTE_NO_AD, «Спасти» уходит), серия не спасена; полночь прошла, пока шла реклама, — окно закрыто;
 ## досмотрел (Menu.after_streak_ad — без перехода в игру) — серия спасена, окно закрыто. «Начать новую серию»
 ## (Menu.decline_streak) — цель declined, сегодня больше не предлагаем. Без флага, без рекламы, серия короче порога —
 ## окна нет. Прогресс и флаги — как были.
@@ -1096,6 +1096,17 @@ func _streak_freeze_menu() -> void:
 			"реклама за серию не показалась, рекламы нет: пояснение «%s», «Спасти» %s, тон «Начать новую» %d" % [sp.note,
 			sp.save_button.visible, sp.new_button.tone])
 	YSDK.is_available = true
+	# Пока шла реклама, прошла полночь UTC (серия теперь пропущена на два дня) — спасать нечего: окно закрыто, без
+	# пояснения «досмотри рекламу», на кнопке «СЕРИЯ 0».
+	sp.open(5)
+	sp.save_button.pressed.emit()
+	GameState.daily_last_date = DailyChallenge.add_days(today, -3)
+	YSDK._finish_ad("timeout")
+	_check(not sp.visible and _goal_values("streak_freeze", "not_shown") == [5, 5, 5]
+			and menu.daily_button.subtitle == tr("СЕРИЯ %d") % 0,
+			"реклама за серию не показалась, а полночь прошла: окно %s, пояснение «%s», кнопка «%s»" % [sp.visible,
+			sp.note, menu.daily_button.subtitle])
+	GameState.daily_last_date = DailyChallenge.add_days(today, -2)
 	# Досмотрел — серия спасена, окно закрыто, пора в задачу дня (переход в игру тест не делает).
 	sp.open(5)
 	_check(menu.after_streak_ad(true) and not sp.visible and GameState.daily_frozen

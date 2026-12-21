@@ -231,6 +231,7 @@ func _on_streak_ad(rewarded: bool) -> void:
 ## Итог рекламы за серию без перехода (selftest зовёт его сам): досмотрел — серия спасена (GameState.freeze_streak),
 ## окно закрыто, true — пора в задачу дня; закрыл раньше награды или не показалась — окно остаётся с пояснением
 ## (NOTE_CLOSED / HeartsPanel.NOTE_FAILED; рекламы больше нет — NOTE_NO_AD, остаётся «Начать новую серию»), false.
+## Пока шла реклама, прошла полночь UTC и спасать уже нечего — окно закрыто, на кнопке обычная серия, false.
 ## Окна уже нет — false.
 func after_streak_ad(rewarded: bool) -> bool:
 	if not is_inside_tree() or not streak_panel.visible:
@@ -245,7 +246,12 @@ func after_streak_ad(rewarded: bool) -> bool:
 		return true
 	var closed := YSDK.last_ad_result == "closed"
 	Analytics.streak_freeze("closed" if closed else "not_shown", n)
-	streak_panel.set_can_save(YSDK.is_rewarded_available() and GameState.freezable_streak() > 0)
+	# Полночь UTC прошла, пока шла реклама, — спасать уже нечего: пояснение «досмотри рекламу» было бы неправдой.
+	if GameState.freezable_streak() == 0:
+		streak_panel.close()
+		_refresh()
+		return false
+	streak_panel.set_can_save(YSDK.is_rewarded_available())
 	if not YSDK.is_rewarded_available():
 		streak_panel.set_note(StreakPanel.NOTE_NO_AD)
 	else:
